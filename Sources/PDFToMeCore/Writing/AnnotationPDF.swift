@@ -9,7 +9,7 @@ import Foundation
 /// kein Erscheinungsbild erzeugen. Alle Koordinaten sind die der Quellseite.
 ///
 /// Das Wörterbuch enthält keinen Autor und kein Datum: Es soll nichts über die Person verraten, die gespeichert hat.
-enum AnnotationPDF {
+public enum AnnotationPDF {
     /// Größe des Notizsymbols in Punkt (siehe `PageAnnotation.bounds`).
     static let noteIconSize: CGFloat = 20
 
@@ -100,6 +100,17 @@ enum AnnotationPDF {
         context.beginPDFPage(nil)
         // Ab hier in Koordinaten der Seite zeichnen.
         context.translateBy(x: -rect.minX, y: -rect.minY)
+        draw(annotation, in: context)
+        context.endPDFPage()
+        context.closePDF()
+        return data as Data
+    }
+
+    /// Zeichnet die Anmerkung in Koordinaten der Quellseite. Dieselbe Zeichnung dient dem gespeicherten
+    /// Erscheinungsbild und der Vorschau (`PreviewAnnotation`), damit beide gleich aussehen.
+    public static func draw(_ annotation: PageAnnotation, in context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
         let color = annotation.color
         let cgColor = CGColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: color.alpha)
         context.setStrokeColor(cgColor)
@@ -161,9 +172,6 @@ enum AnnotationPDF {
             drawText(content, fontSize: fontSize, color: cgColor, in: boxRect.cgRect,
                      rotation: annotation.textRotation, context: context)
         }
-        context.endPDFPage()
-        context.closePDF()
-        return data as Data
     }
 
     /// Text im Kasten, so gedreht, dass er aufrecht steht, wenn die Seite mit `rotation` angezeigt wird.

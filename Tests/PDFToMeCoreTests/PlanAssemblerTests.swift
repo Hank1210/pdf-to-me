@@ -101,6 +101,23 @@ final class PlanAssemblerTests: XCTestCase {
 
     // MARK: Links und Formulare
 
+    /// Eigene Anmerkungen erscheinen in der Vorschau; Links auf derselben Seite werden trotzdem umgeschrieben.
+    func testOwnAnnotationsInPreviewKeepLinksWorking() throws {
+        try add(corpus.linkedPDF())
+        try plan.move([plan.pages[2].id], to: 0)
+        let note = PageAnnotation(kind: .note(at: PagePoint(x: 300, y: 500), text: "Notiz"), color: .yellow)
+        try plan.addAnnotation(note, to: plan.pages[1].id)
+        let document = try assemble().document
+        let page = try XCTUnwrap(document.page(at: 1))
+        let own = page.annotations.compactMap { $0 as? PreviewAnnotation }
+        XCTAssertEqual(own.map(\.annotation), [note])
+        XCTAssertTrue(page.previewAnnotation(at: CGPoint(x: 310, y: 490)) === own.first)
+        XCTAssertNil(page.previewAnnotation(at: CGPoint(x: 100, y: 100)))
+        let link = try XCTUnwrap(page.annotations.first { $0.type == "Link" })
+        let target = try XCTUnwrap((link.action as? PDFActionGoTo)?.destination.page)
+        XCTAssertEqual(document.index(for: target), 0)
+    }
+
     func testInternalLinksPointIntoNewDocument() throws {
         let linked = try add(corpus.linkedPDF())
         try plan.move([plan.pages[2].id], to: 0)          // Seite 3 nach vorn: Link von Seite 1 zeigt auf Position 0

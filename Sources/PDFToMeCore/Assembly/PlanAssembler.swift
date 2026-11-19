@@ -64,6 +64,11 @@ public enum PlanAssembler {
         for (page, original) in copies {
             remapLinks(on: page, original: original, firstCopy: firstCopy)
         }
+        // Eigene Anmerkungen erst jetzt: `remapLinks` erwartet auf der Kopie genau die Anmerkungen des Originals.
+        for (index, ref) in plan.pages.enumerated() {
+            guard let page = document.page(at: index) else { continue }
+            for annotation in ref.annotations { page.addAnnotation(PreviewAnnotation(annotation)) }
+        }
         document.outlineRoot = outline(for: plan, contents: contents, document: document, firstCopy: firstCopy)
         return AssembledDocument(document: document, pageIDs: plan.pages.map(\.id))
     }

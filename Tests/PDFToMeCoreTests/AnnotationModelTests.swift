@@ -57,6 +57,24 @@ final class AnnotationModelTests: XCTestCase {
         XCTAssertEqual(plan.pages[1].annotations, [annotation])
     }
 
+    /// Mehrere Anmerkungen auf einmal sind ein einziger Undo-Schritt, auch nach dem Sichern.
+    func testAddingSeveralIsOneStep() throws {
+        let first = highlight(), second = highlight()
+        try plan.addAnnotations([(first, plan.pages[0].id), (second, plan.pages[2].id)])
+        XCTAssertEqual(plan.undoStack.count, 1)
+        let decoded = try JSONDecoder().decode(DocumentPlan.self, from: JSONEncoder().encode(plan))
+        XCTAssertEqual(decoded, plan)
+        try plan.undo()
+        XCTAssertTrue(plan.pages.allSatisfy { $0.annotations.isEmpty })
+        try plan.redo()
+        XCTAssertEqual(plan.pages[0].annotations, [first])
+        XCTAssertEqual(plan.pages[2].annotations, [second])
+        // Ist eine ungültig, entsteht nichts.
+        let broken = PageAnnotation(kind: .ink(strokes: []), color: .black)
+        XCTAssertThrowsError(try plan.addAnnotations([(highlight(), plan.pages[0].id), (broken, plan.pages[1].id)]))
+        XCTAssertEqual(plan.undoStack.count, 1)
+    }
+
     func testRemoveRestoresThePlaceOnUndo() throws {
         let kinds = everyKind()
         for annotation in kinds { try plan.addAnnotation(annotation, to: page) }

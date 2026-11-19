@@ -1,0 +1,169 @@
+import AppKit
+import PDFKit
+import PDFToMeCore
+
+/// Empfänger der Eingaben aus `AnnotatingPDFView`; das Fenster legt daraus Anmerkungen im Plan an.
+@MainActor
+protocol AnnotationInput: AnyObject {
+    /// Das aktive Werkzeug, `nil` außerhalb des Anmerkungsmodus.
+    var activeTool: AnnotationTool? { get }
+    var activeColor: AnnotationColor { get }
+    /// Eine fertige Anmerkung für eine Seite der Vorschau. Notizen und Textboxen fragen vorher nach dem Text.
+    func add(_ annotation: PageAnnotation, on page: PDFPage)
+    /// Eine Textauswahl soll markiert, unterstrichen oder durchgestrichen werden.
+    func mark(_ selection: PDFSelection, style: PageAnnotation.MarkupStyle)
+}
+
+/// `PDFView` mit Zeichenwerkzeugen. Ohne Anmerkungsmodus verhält sie sich wie eine normale `PDFView`.
+///
+/// Gezeichnet wird in Seitenkoordinaten (`convert(_:to:)`); so stimmt das Ergebnis bei jeder Drehung und jedem
+/// Zoom. Während des Ziehens zeigt eine vorläufige `PreviewAnnotation` das Ergebnis; erst beim Loslassen entsteht
+/// die Anmerkung im Plan (ein Undo-Schritt).
+final class AnnotatingPDFView: PDFView {
+    weak var input: AnnotationInput?
+
+    /// Standardgröße einer Textbox, wenn nur geklickt statt gezogen wurde, in Punkt der Anzeige.
+    private static let defaultTextBox = CGSize(width: 200, height: 40)
+
+    private var draftPage: PDFPage?
+    private var draftPoints: [CGPoint] = []
+    private var draftStartInView: CGPoint = .zero
+    private var draftAnnotation: PreviewAnnotation?
+
+    // MARK: Maus
+
+    override func mouseDown(with event: NSEvent) {
+        guard let tool = input?.activeTool else {
+            super.mouseDown(with: event)
+            return
+        }
+        if let style = tool.markupStyle {
+            // Normale Textauswahl; je nach macOS-Version endet sie schon in `super.mouseDown`.
+            super.mouseDown(with: event)
+            if NSEvent.pressedMouseButtons & 1 == 0 { finishMarkup(style) }
+            return
+        }
+        guard tool.draws else {
+            super.mouseDown(with: event)
+            return
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        guard let page = page(for: point, nearest: false) else { return }
+        draftPage = page
+        draftStartInView = point
+        draftPoints = [convert(point, to: page)]
+        if tool == .note {
+            let notePoint = draftPoints[0]
+            resetDraft()
+            input?.add(PageAnnotation(kind: .note(at: PagePoint(notePoint), text: ""), color: input?.activeColor
+                                      ?? .yellow, textRotation: Self.rotation(of: page)), on: page)
+            return
+        }
+        updateDraft(final: false)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let page = draftPage else {
+            super.mouseDragged(with: event)
+            return
+        }
+        let point = convert(convert(event.locationInWindow, from: nil), to: page)
+        // Freihand: nur Punkte mit sichtbarem Abstand, damit Striche nicht unnötig groß werden.
+        if input?.activeTool == .ink, let last = draftPoints.last, hypot(point.x - last.x, point.y - last.y) < 1 {
+            return
+        }
+        draftPoints.append(point)
+        updateDraft(final: false)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if let style = input?.activeTool?.markupStyle {
+            super.mouseUp(with: event)
+            finishMarkup(style)
+            return
+        }
+        guard let page = draftPage else {
+            super.mouseUp(with: event)
+            return
+        }
+        let annotation = makeAnnotation(final: true)
+        resetDraft()
+        if let annotation { input?.add(annotation, on: page) }
+    }
+
+    // MARK: Entwurf
+
+    private func updateDraft(final: Bool) {
+        guard let page = draftPage else { return }
+        if let draftAnnotation { page.removeAnnotation(draftAnnotation) }
+        draftAnnotation = nil
+        if let annotation = makeAnnotation(final: final) {
+            let preview = PreviewAnnotation(annotation)
+            page.addAnnotation(preview)
+            draftAnnotation = preview
+        }
+        annotationsChanged(on: page)
+    }
+
+    private func resetDraft() {
+        if let draftAnnotation, let draftPage {
+            draftPage.removeAnnotation(draftAnnotation)
+            annotationsChanged(on: draftPage)
+        }
+        draftAnnotation = nil
+        draftPage = nil
+        draftPoints = []
+    }
+
+    /// Die Anmerkung aus den bisherigen Punkten. `nil`, wenn (noch) nichts Sinnvolles entsteht.
+    private func makeAnnotation(final: Bool) -> PageAnnotation? {
+        guard let tool = input?.activeTool, let page = draftPage, let first = draftPoints.first else { return nil }
+        let color = input?.activeColor ?? .yellow
+        let last = draftPoints.last ?? first
+        let dragged = CGRect(x: min(first.x, last.x), y: min(first.y, last.y),
+                             width: abs(last.x - first.x), height: abs(last.y - first.y))
+        switch tool {
+        case .ink:
+            return PageAnnotation(kind: .ink(strokes: [draftPoints.map(PagePoint.init)]), color: color)
+        case .rectangle, .ellipse:
+            guard dragged.width >= 4, dragged.height >= 4 else { return nil }
+            return PageAnnotation(kind: .shape(tool == .rectangle ? .rectangle : .ellipse, rect: PageRect(dragged)),
+                                  color: color)
+        case .textBox:
+            var rect = dragged
+            if rect.width < 20 || rect.height < 12 {
+                guard final else { return nil }
+                // Nur geklickt: Standardgröße, in Richtung der Anzeige aufgezogen.
+                let size = Self.defaultTextBox
+                let inView = CGRect(x: draftStartInView.x, y: draftStartInView.y - size.height * scaleFactor,
+                                    width: size.width * scaleFactor, height: size.height * scaleFactor)
+                rect = convert(inView, to: page).standardized
+            }
+            return PageAnnotation(kind: .textBox(rect: PageRect(rect), text: "", fontSize: 14), color: color,
+                                  textRotation: Self.rotation(of: page))
+        default:
+            return nil
+        }
+    }
+
+    private func finishMarkup(_ style: PageAnnotation.MarkupStyle) {
+        guard let selection = currentSelection, !(selection.string ?? "").isEmpty else { return }
+        input?.mark(selection, style: style)
+        clearSelection()
+    }
+
+    /// Die Drehung, mit der die Seite gerade angezeigt wird (eigene Drehung der Quelle plus Plan).
+    static func rotation(of page: PDFPage) -> Rotation {
+        Rotation(degrees: page.rotation) ?? .none
+    }
+
+    // MARK: Zeiger
+
+    override func resetCursorRects() {
+        if input?.activeTool?.draws == true {
+            addCursorRect(bounds, cursor: .crosshair)
+        } else {
+            super.resetCursorRects()
+        }
+    }
+}

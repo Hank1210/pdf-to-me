@@ -6,7 +6,7 @@ import Foundation
 /// Operationen entstehen nur über die Methoden von `DocumentPlan` (`insert`, `remove`, `move`, `rotate`,
 /// `recognizeText`, `addAnnotation` …), damit
 /// ihre Daten zum Plan passen. Sie liegen in den Undo- und Redo-Stapeln und werden mit der Sitzung gesichert.
-public enum PlanOperation: Codable, Hashable, Sendable {
+public indirect enum PlanOperation: Codable, Hashable, Sendable {
     /// Seiten an `position` einfügen; `addedSources` sind dabei neu hinzugekommene Quellen (Zusammenführen).
     case insert(pages: [PageRef], position: Int, addedSources: [SourceFile])
     /// Seiten entfernen. `positions` sind ihre Positionen vorher, aufsteigend und parallel zu `pages`.
@@ -26,6 +26,8 @@ public enum PlanOperation: Codable, Hashable, Sendable {
     case removeAnnotation(page: PageRef.ID, annotation: PageAnnotation, index: Int)
     /// Eine eigene Anmerkung ändern (verschieben, Text, Farbe). `old` und `new` haben dieselbe Kennung.
     case changeAnnotation(page: PageRef.ID, old: PageAnnotation, new: PageAnnotation)
+    /// Mehrere Operationen als ein Schritt, z. B. eine Markierung über mehrere Seiten.
+    case group([PlanOperation])
 
     // MARK: Anwenden und Umkehren
 
@@ -82,6 +84,9 @@ public enum PlanOperation: Codable, Hashable, Sendable {
 
         case let .changeAnnotation(page, old, new):
             try Self.replace(old, with: new, on: page, in: &pages)
+
+        case let .group(operations):
+            for operation in operations { try operation.apply(sources: &sources, pages: &pages) }
         }
     }
 
@@ -139,11 +144,17 @@ public enum PlanOperation: Codable, Hashable, Sendable {
 
         case let .changeAnnotation(page, old, new):
             try Self.replace(new, with: old, on: page, in: &pages)
+
+        case let .group(operations):
+            for operation in operations.reversed() { try operation.revert(sources: &sources, pages: &pages) }
         }
     }
 
     /// Dieselbe Operation, in der eine darin gespeicherte Quelle geändert ist (Passwort, Bookmark).
     func updatingSource(_ id: SourceFile.ID, _ change: (inout SourceFile) -> Void) -> PlanOperation {
+        if case let .group(operations) = self {
+            return .group(operations.map { $0.updatingSource(id, change) })
+        }
         guard case let .insert(pages, position, addedSources) = self else { return self }
         let updated = addedSources.map { source -> SourceFile in
             var source = source
@@ -160,8 +171,8 @@ public enum PlanOperation: Codable, Hashable, Sendable {
     private func checkShape() throws {
         let (count, positions): (Int, [Int])
         switch self {
-        case .insert, .rotate, .recognizeText, .stopRecognizingText, .addAnnotation, .removeAnnotation:
-            return
+        case .insert, .rotate, .recognizeText, .stopRecognizingText, .addAnnotation, .removeAnnotation, .group:
+            return   // eine Gruppe prüft jede ihrer Operationen beim Anwenden
         case let .changeAnnotation(_, old, new):
             guard old.id == new.id else { throw DocumentPlanError.historyMismatch }
             return

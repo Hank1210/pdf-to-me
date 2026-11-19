@@ -21,6 +21,7 @@ import PDFToMeCore
     func printSelectedPages(_ sender: Any?)
     func recognizeTextInDocument(_ sender: Any?)
     func recognizeTextOnSelectedPages(_ sender: Any?)
+    func toggleAnnotationTools(_ sender: Any?)
 }
 
 /// Das Hauptmenü, im Code aufgebaut (die App hat keine Nib-Dateien). Alle Texte zweisprachig über `loc`.
@@ -113,6 +114,8 @@ enum MainMenu {
         menu.addItem(item(loc("An Fenster anpassen", "Zoom to Fit"), #selector(DocumentActions.zoomToFit(_:)), "9"))
         menu.addItem(.separator())
         menu.addItem(item(loc("Zwei Seiten", "Two Pages"), #selector(DocumentActions.toggleTwoPages(_:))))
+        menu.addItem(item(loc("Anmerkungswerkzeuge", "Annotation Tools"),
+                          #selector(DocumentActions.toggleAnnotationTools(_:)), "a", [.command, .shift]))
         menu.addItem(.separator())
         menu.addItem(item(loc("Vollbild", "Enter Full Screen"), #selector(NSWindow.toggleFullScreen(_:)), "f",
                           [.command, .control]))

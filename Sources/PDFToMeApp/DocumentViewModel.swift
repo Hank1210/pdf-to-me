@@ -1,4 +1,5 @@
 import AppKit
+import DocKit
 import Observation
 import PDFKit
 import PDFToMeCore
@@ -29,6 +30,22 @@ final class DocumentViewModel {
     @ObservationIgnored weak var commands: PageCommands?
 
     var sidebarMode: SidebarMode = .thumbnails
+    /// Anmerkungsmodus: Die Leiste ist sichtbar und Maus und Trackpad zeichnen mit `annotationTool`.
+    var annotating = false
+    var annotationTool: AnnotationTool = .highlight
+    var annotationColor: AnnotationColor = .yellow
+
+    /// Kurzer Hinweis in der Leiste, was das gewählte Werkzeug tut.
+    var annotationHint: String {
+        switch annotationTool {
+        case .select: loc("Klicken Sie in den Text, um ihn auszuwählen.", "Click into the text to select it.")
+        case .highlight, .underline, .strikeOut:
+            loc("Text mit der Maus auswählen.", "Select text with the mouse.")
+        case .note: loc("Auf die Seite klicken.", "Click on the page.")
+        case .ink: loc("Auf der Seite zeichnen.", "Draw on the page.")
+        case .rectangle, .ellipse, .textBox: loc("Auf der Seite aufziehen.", "Drag on the page.")
+        }
+    }
     /// Erhöht sich bei jeder neuen Vorschau, damit Miniaturen neu gezeichnet werden.
     private(set) var previewVersion = 0
     private(set) var pageIDs: [PageRef.ID] = []
@@ -63,9 +80,20 @@ final class DocumentViewModel {
     /// Nach einer Änderung am Dokument: neue Vorschau anzeigen, die aktuelle Seite möglichst halten.
     func previewDidChange() {
         let currentID = pageIDs.indices.contains(currentPageIndex) ? pageIDs[currentPageIndex] : nil
+        // Genaue Stelle merken, damit z. B. eine neue Anmerkung unten auf der Seite nicht nach oben springen lässt.
+        let destination = pdfView?.currentDestination
+        let destinationID = destination?.page.flatMap { page -> PageRef.ID? in
+            let index = pdfView?.document?.index(for: page) ?? -1
+            return pageIDs.indices.contains(index) ? pageIDs[index] : nil
+        }
         refreshFromPreview()
         pdfView?.document = document
-        if let currentID, let index = pageIDs.firstIndex(of: currentID) { go(toPage: index) }
+        if let destination, let destinationID, let index = pageIDs.firstIndex(of: destinationID),
+           let page = page(at: index) {
+            pdfView?.go(to: PDFDestination(page: page, at: destination.point))
+        } else if let currentID, let index = pageIDs.firstIndex(of: currentID) {
+            go(toPage: index)
+        }
         if !searchQuery.isEmpty { search(searchQuery) }
     }
 

@@ -6,9 +6,10 @@ import SwiftUI
 
 /// Das Dokumentfenster: Seitenleiste (SwiftUI) und `PDFView`, dazu Werkzeugleiste und Menüaktionen.
 final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSSearchFieldDelegate,
-    NSMenuItemValidation, NSToolbarItemValidation, DocumentActions, PDFViewZoom, PageCommands {
+    NSMenuItemValidation, NSToolbarItemValidation, DocumentActions, PDFViewZoom, PageCommands, AnnotationInput {
     private let model: DocumentViewModel
-    private let pdfView = PDFView()
+    private let pdfView = AnnotatingPDFView()
+    private var annotationBar: NSView?
     private let splitViewController = NSSplitViewController()
     private var searchItem: NSSearchToolbarItem?
     private var pageObserver: NSObjectProtocol?
@@ -54,6 +55,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         pdfView.displayMode = .singlePageContinuous
         pdfView.displayDirection = .vertical
         pdfView.displaysPageBreaks = true
+        pdfView.input = self
         pageObserver = NotificationCenter.default.addObserver(
             forName: .PDFViewPageChanged, object: pdfView, queue: .main
         ) { [weak self] _ in
@@ -71,8 +73,23 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         sidebarItem.maximumThickness = 360
         sidebarItem.canCollapse = true
 
+        // Über der Seite die Anmerkungsleiste, nur im Anmerkungsmodus sichtbar.
+        let bar = NSHostingView(rootView: AnnotationBar(model: model) { [weak self] in
+            self?.toggleAnnotationTools(nil)
+        })
+        bar.isHidden = true
+        bar.setContentHuggingPriority(.required, for: .vertical)
+        annotationBar = bar
+        let stack = NSStackView(views: [bar, pdfView])
+        stack.orientation = .vertical
+        stack.spacing = 0
+        stack.alignment = .leading
+        stack.distribution = .fill
+        bar.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        pdfView.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        pdfView.setContentHuggingPriority(.defaultLow, for: .vertical)
         let content = NSViewController()
-        content.view = pdfView
+        content.view = stack
         let contentItem = NSSplitViewItem(viewController: content)
         contentItem.minimumThickness = 320
 
@@ -93,6 +110,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         static let insert = NSToolbarItem.Identifier("insert")
         static let split = NSToolbarItem.Identifier("split")
         static let recognize = NSToolbarItem.Identifier("recognize")
+        static let annotate = NSToolbarItem.Identifier("annotate")
         static let save = NSToolbarItem.Identifier("save")
     }
 
@@ -108,7 +126,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.toggleSidebar, .sidebarTrackingSeparator, ItemID.rotateLeft, ItemID.rotateRight, ItemID.insert,
-         ItemID.split, ItemID.recognize, .flexibleSpace, ItemID.zoomOut, ItemID.zoomIn, ItemID.twoPages, .space, ItemID.save,
+         ItemID.split, ItemID.recognize, ItemID.annotate, .flexibleSpace, ItemID.zoomOut, ItemID.zoomIn, ItemID.twoPages, .space, ItemID.save,
          ItemID.search]
     }
 
@@ -141,6 +159,9 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         case ItemID.recognize:
             return button(identifier, loc("Text erkennen", "Recognize Text"), "text.viewfinder",
                           #selector(recognizeTextInDocument(_:)))
+        case ItemID.annotate:
+            return button(identifier, loc("Anmerkungen", "Annotate"), "highlighter",
+                          #selector(toggleAnnotationTools(_:)))
         case ItemID.save:
             return button(identifier, loc("Als Kopie speichern", "Save as Copy"), "square.and.arrow.down",
                           #selector(saveCopy(_:)))
@@ -175,7 +196,8 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         switch item.itemIdentifier {
         case ItemID.zoomIn: return pdfView.canZoomIn
         case ItemID.zoomOut: return pdfView.canZoomOut
-        case ItemID.rotateLeft, ItemID.rotateRight, ItemID.split, ItemID.save: return !model.pageIDs.isEmpty
+        case ItemID.rotateLeft, ItemID.rotateRight, ItemID.split, ItemID.save, ItemID.annotate:
+            return !model.pageIDs.isEmpty
         case ItemID.recognize: return !model.pageIDs.isEmpty && recognitionTask == nil
         default: return true
         }
@@ -410,6 +432,9 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
             return hasPages && recognitionTask == nil
         case #selector(toggleTwoPages(_:)):
             menuItem.state = pdfView.displayMode == .twoUpContinuous ? .on : .off
+        case #selector(toggleAnnotationTools(_:)):
+            menuItem.state = model.annotating ? .on : .off
+            return hasPages || model.annotating
         case #selector(showThumbnails(_:)):
             menuItem.state = model.sidebarMode == .thumbnails ? .on : .off
         case #selector(showOutline(_:)):
@@ -426,5 +451,65 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
             break
         }
         return true
+    }
+}
+
+// MARK: - Anmerkungen
+
+extension DocumentWindowController {
+    /// Blendet die Anmerkungsleiste ein oder aus. Aus heißt: Maus und Trackpad verhalten sich wieder normal.
+    func toggleAnnotationTools(_ sender: Any?) {
+        model.annotating.toggle()
+        annotationBar?.isHidden = !model.annotating
+        pdfView.clearSelection()
+        window?.invalidateCursorRects(for: pdfView)
+    }
+
+    var activeTool: AnnotationTool? { model.annotating ? model.annotationTool : nil }
+    var activeColor: AnnotationColor { model.annotationColor }
+
+    func add(_ annotation: PageAnnotation, on page: PDFPage) {
+        var annotation = annotation
+        // Notizen und Textboxen brauchen einen Text; ohne Text entsteht nichts.
+        switch annotation.kind {
+        case let .note(point, _):
+            guard let text = TextPrompt.ask(title: loc("Notiz", "Note"), confirm: loc("Hinzufügen", "Add"))
+            else { return }
+            annotation.kind = .note(at: point, text: text)
+        case let .textBox(rect, _, size):
+            guard let text = TextPrompt.ask(title: loc("Textbox", "Text Box"), confirm: loc("Hinzufügen", "Add"))
+            else { return }
+            annotation.kind = .textBox(rect: rect, text: text, fontSize: size)
+        default:
+            break
+        }
+        guard let pdfDocument, let id = model.working.preview.pageID(of: page) else { return }
+        pdfDocument.perform(loc("Anmerkung hinzufügen", "Add Annotation")) { working in
+            try working.change { try $0.addAnnotation(annotation, to: id) }
+        }
+    }
+
+    func mark(_ selection: PDFSelection, style: PageAnnotation.MarkupStyle) {
+        guard let pdfDocument else { return }
+        let lines = selection.selectionsByLine()
+        // Je Seite eine Anmerkung mit einem Rechteck je Zeile.
+        var additions: [(annotation: PageAnnotation, page: PageRef.ID)] = []
+        for page in selection.pages {
+            guard let id = model.working.preview.pageID(of: page) else { continue }
+            let rects = lines.filter { $0.pages.contains(page) }.map { $0.bounds(for: page) }
+                .filter { $0.width > 0 && $0.height > 0 }
+            guard !rects.isEmpty else { continue }
+            additions.append((PageAnnotation(kind: .markup(style, lines: rects.map(PageRect.init)),
+                                             color: model.annotationColor, lineWidth: 1), id))
+        }
+        guard !additions.isEmpty else { return }
+        let name = switch style {
+        case .highlight: loc("Markieren", "Highlight")
+        case .underline: loc("Unterstreichen", "Underline")
+        case .strikeOut: loc("Durchstreichen", "Strike Out")
+        }
+        pdfDocument.perform(name) { working in
+            try working.change { try $0.addAnnotations(additions) }
+        }
     }
 }

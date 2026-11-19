@@ -169,6 +169,17 @@ public struct DocumentPlan: Identifiable, Hashable, Sendable {
         try perform(.addAnnotation(page: page, annotation: annotation))
     }
 
+    /// Legt mehrere Anmerkungen an, als ein einziger Undo-Schritt (z. B. eine Markierung über mehrere Seiten).
+    public mutating func addAnnotations(_ items: [(annotation: PageAnnotation, page: PageRef.ID)]) throws {
+        guard items.allSatisfy(\.annotation.isValid) else { throw DocumentPlanError.invalidAnnotation }
+        let operations = items.map { PlanOperation.addAnnotation(page: $0.page, annotation: $0.annotation) }
+        switch operations.count {
+        case 0: return
+        case 1: try perform(operations[0])
+        default: try perform(.group(operations))
+        }
+    }
+
     /// Entfernt eine eigene Anmerkung.
     public mutating func removeAnnotation(_ id: PageAnnotation.ID) throws {
         guard let (page, index) = annotation(withID: id) else { throw DocumentPlanError.unknownAnnotation(id) }
