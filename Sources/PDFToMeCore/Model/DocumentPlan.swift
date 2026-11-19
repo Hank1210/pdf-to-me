@@ -153,6 +153,38 @@ public struct DocumentPlan: Identifiable, Hashable, Sendable {
         try perform(.stopRecognizingText(ids: positions.map { pages[$0].id }))
     }
 
+    // MARK: Anmerkungen
+
+    /// Die Seite, auf der eine eigene Anmerkung liegt, und ihre Stelle dort.
+    public func annotation(withID id: PageAnnotation.ID) -> (page: PageRef, index: Int)? {
+        for page in pages {
+            if let index = page.annotations.firstIndex(where: { $0.id == id }) { return (page, index) }
+        }
+        return nil
+    }
+
+    /// Legt eine eigene Anmerkung oben auf eine Seite.
+    public mutating func addAnnotation(_ annotation: PageAnnotation, to page: PageRef.ID) throws {
+        guard annotation.isValid else { throw DocumentPlanError.invalidAnnotation }
+        try perform(.addAnnotation(page: page, annotation: annotation))
+    }
+
+    /// Entfernt eine eigene Anmerkung.
+    public mutating func removeAnnotation(_ id: PageAnnotation.ID) throws {
+        guard let (page, index) = annotation(withID: id) else { throw DocumentPlanError.unknownAnnotation(id) }
+        try perform(.removeAnnotation(page: page.id, annotation: page.annotations[index], index: index))
+    }
+
+    /// Ersetzt eine eigene Anmerkung durch eine geänderte Fassung mit derselben Kennung. Ändert sich nichts,
+    /// entsteht keine Operation.
+    public mutating func changeAnnotation(_ new: PageAnnotation) throws {
+        guard new.isValid else { throw DocumentPlanError.invalidAnnotation }
+        guard let (page, index) = annotation(withID: new.id) else { throw DocumentPlanError.unknownAnnotation(new.id) }
+        let old = page.annotations[index]
+        guard old != new else { return }
+        try perform(.changeAnnotation(page: page.id, old: old, new: new))
+    }
+
     // MARK: Undo und Redo
 
     public var canUndo: Bool { !undoStack.isEmpty }
@@ -182,14 +214,15 @@ public struct DocumentPlan: Identifiable, Hashable, Sendable {
 
     // MARK: Extrahieren
 
-    /// Ein neuer Plan mit den gewählten Seiten in ihrer Reihenfolge in diesem Plan, mit Drehung und vorgemerkter
-    /// Texterkennung. Er enthält nur die
+    /// Ein neuer Plan mit den gewählten Seiten in ihrer Reihenfolge in diesem Plan, mit Drehung, vorgemerkter
+    /// Texterkennung und eigenen Anmerkungen. Er enthält nur die
     /// Quellen, die er braucht, neue Seitenkennungen und keinen Verlauf. Grundlage für Extrahieren und Teilen.
     public func extracting(_ ids: [PageRef.ID]) throws -> DocumentPlan {
         let positions = try sortedPositions(of: ids)
         guard !positions.isEmpty else { throw DocumentPlanError.emptySelection }
         let newPages = positions.map { pages[$0] }.map {
-            PageRef(source: $0.source, index: $0.index, rotation: $0.rotation, recognizesText: $0.recognizesText)
+            PageRef(source: $0.source, index: $0.index, rotation: $0.rotation, recognizesText: $0.recognizesText,
+                    annotations: $0.annotations)
         }
         let usedSources = Set(newPages.map(\.source))
         return try DocumentPlan(sources: sources.filter { usedSources.contains($0.id) }, pages: newPages)
@@ -244,7 +277,14 @@ public struct DocumentPlan: Identifiable, Hashable, Sendable {
         }
 
         var pageIDs = Set<PageRef.ID>()
+        var annotationIDs = Set<PageAnnotation.ID>()
         for page in pages {
+            for annotation in page.annotations {
+                guard annotation.isValid else { throw DocumentPlanError.invalidAnnotation }
+                guard annotationIDs.insert(annotation.id).inserted else {
+                    throw DocumentPlanError.duplicateAnnotation(annotation.id)
+                }
+            }
             guard pageIDs.insert(page.id).inserted else {
                 throw DocumentPlanError.duplicatePage(page.id)
             }
@@ -302,6 +342,9 @@ public enum DocumentPlanError: Error, Equatable, LocalizedError {
     case positionOutOfRange(position: Int, count: Int)
     case emptySelection
     case historyMismatch
+    case invalidAnnotation
+    case duplicateAnnotation(PageAnnotation.ID)
+    case unknownAnnotation(PageAnnotation.ID)
 
     public var errorDescription: String? {
         switch self {
@@ -329,6 +372,12 @@ public enum DocumentPlanError: Error, Equatable, LocalizedError {
         case .historyMismatch:
             loc("Der Schritt lässt sich nicht rückgängig machen oder wiederholen, weil er nicht zum Dokument passt.",
                 "The step cannot be undone or redone because it does not match the document.")
+        case .invalidAnnotation:
+            loc("Die Anmerkung hat ungültige Werte.", "The annotation has invalid values.")
+        case .duplicateAnnotation:
+            loc("Eine Anmerkung ist doppelt eingetragen.", "An annotation is listed twice.")
+        case .unknownAnnotation:
+            loc("Die Anmerkung gehört nicht zu diesem Dokument.", "The annotation does not belong to this document.")
         }
     }
 }

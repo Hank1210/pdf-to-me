@@ -41,25 +41,31 @@ public struct PageRef: Identifiable, Codable, Hashable, Sendable {
     /// (README, PRIVACY.md). Die Ergebnisse liegen nur im Arbeitsspeicher (`TextRecognitionCache`); nach einem
     /// Neustart wird die Seite erneut erkannt.
     public var recognizesText: Bool
+    /// Eigene Anmerkungen auf dieser Seite, in der Reihenfolge des Anlegens (spätere liegen oben).
+    ///
+    /// Sie werden mit der Sitzung gesichert, auch Notiz- und Textbox-Texte: Das sind eigene Eingaben, die ein
+    /// Absturz nicht kosten soll (PRIVACY.md). Ins Protokoll gelangen sie nie.
+    public var annotations: [PageAnnotation]
 
     public init(
         id: UUID = UUID(), source: SourceFile.ID, index: Int, rotation: Rotation = .none,
-        recognizesText: Bool = false
+        recognizesText: Bool = false, annotations: [PageAnnotation] = []
     ) {
         self.id = id
         self.source = source
         self.index = index
         self.rotation = rotation
         self.recognizesText = recognizesText
+        self.annotations = annotations
     }
 }
 
 extension PageRef {
     private enum CodingKeys: String, CodingKey {
-        case id, source, index, rotation, recognizesText
+        case id, source, index, rotation, recognizesText, annotations
     }
 
-    // Sitzungsdateien von Version 1.0 kennen `recognizesText` noch nicht.
+    // Sitzungsdateien von Version 1.0 kennen `recognizesText` noch nicht, solche von 1.1 keine `annotations`.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -67,6 +73,18 @@ extension PageRef {
             source: try container.decode(SourceFile.ID.self, forKey: .source),
             index: try container.decode(Int.self, forKey: .index),
             rotation: try container.decode(Rotation.self, forKey: .rotation),
-            recognizesText: try container.decodeIfPresent(Bool.self, forKey: .recognizesText) ?? false)
+            recognizesText: try container.decodeIfPresent(Bool.self, forKey: .recognizesText) ?? false,
+            annotations: try container.decodeIfPresent([PageAnnotation].self, forKey: .annotations) ?? [])
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(source, forKey: .source)
+        try container.encode(index, forKey: .index)
+        try container.encode(rotation, forKey: .rotation)
+        try container.encode(recognizesText, forKey: .recognizesText)
+        // Leere Liste weglassen: Sitzungen ohne Anmerkungen bleiben für Version 1.1 lesbar.
+        if !annotations.isEmpty { try container.encode(annotations, forKey: .annotations) }
     }
 }

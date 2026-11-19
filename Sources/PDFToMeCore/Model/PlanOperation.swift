@@ -4,7 +4,7 @@ import Foundation
 ///
 /// Jede Operation enthält genug Daten, um sie rückgängig zu machen, ohne den Ausgangszustand neu zu berechnen.
 /// Operationen entstehen nur über die Methoden von `DocumentPlan` (`insert`, `remove`, `move`, `rotate`,
-/// `recognizeText`), damit
+/// `recognizeText`, `addAnnotation` …), damit
 /// ihre Daten zum Plan passen. Sie liegen in den Undo- und Redo-Stapeln und werden mit der Sitzung gesichert.
 public enum PlanOperation: Codable, Hashable, Sendable {
     /// Seiten an `position` einfügen; `addedSources` sind dabei neu hinzugekommene Quellen (Zusammenführen).
@@ -20,6 +20,12 @@ public enum PlanOperation: Codable, Hashable, Sendable {
     case recognizeText(ids: [PageRef.ID])
     /// Die Vormerkung für die Texterkennung zurücknehmen, z. B. beim Abbrechen. Gegenstück zu `recognizeText`.
     case stopRecognizingText(ids: [PageRef.ID])
+    /// Eine eigene Anmerkung oben auf eine Seite legen.
+    case addAnnotation(page: PageRef.ID, annotation: PageAnnotation)
+    /// Eine eigene Anmerkung entfernen; `index` ist ihre Stelle in `PageRef.annotations` vorher.
+    case removeAnnotation(page: PageRef.ID, annotation: PageAnnotation, index: Int)
+    /// Eine eigene Anmerkung ändern (verschieben, Text, Farbe). `old` und `new` haben dieselbe Kennung.
+    case changeAnnotation(page: PageRef.ID, old: PageAnnotation, new: PageAnnotation)
 
     // MARK: Anwenden und Umkehren
 
@@ -62,6 +68,20 @@ public enum PlanOperation: Codable, Hashable, Sendable {
 
         case let .stopRecognizingText(ids):
             try Self.setRecognizesText(ids, from: true, to: false, in: &pages)
+
+        case let .addAnnotation(page, annotation):
+            try Self.withPage(page, in: &pages) { $0.annotations.append(annotation) }
+
+        case let .removeAnnotation(page, annotation, index):
+            try Self.withPage(page, in: &pages) { ref in
+                guard ref.annotations.indices.contains(index), ref.annotations[index] == annotation else {
+                    throw DocumentPlanError.historyMismatch
+                }
+                ref.annotations.remove(at: index)
+            }
+
+        case let .changeAnnotation(page, old, new):
+            try Self.replace(old, with: new, on: page, in: &pages)
         }
     }
 
@@ -104,6 +124,21 @@ public enum PlanOperation: Codable, Hashable, Sendable {
 
         case let .stopRecognizingText(ids):
             try Self.setRecognizesText(ids, from: false, to: true, in: &pages)
+
+        case let .addAnnotation(page, annotation):
+            try Self.withPage(page, in: &pages) { ref in
+                guard ref.annotations.last == annotation else { throw DocumentPlanError.historyMismatch }
+                ref.annotations.removeLast()
+            }
+
+        case let .removeAnnotation(page, annotation, index):
+            try Self.withPage(page, in: &pages) { ref in
+                guard index <= ref.annotations.count else { throw DocumentPlanError.historyMismatch }
+                ref.annotations.insert(annotation, at: index)
+            }
+
+        case let .changeAnnotation(page, old, new):
+            try Self.replace(new, with: old, on: page, in: &pages)
         }
     }
 
@@ -125,7 +160,10 @@ public enum PlanOperation: Codable, Hashable, Sendable {
     private func checkShape() throws {
         let (count, positions): (Int, [Int])
         switch self {
-        case .insert, .rotate, .recognizeText, .stopRecognizingText:
+        case .insert, .rotate, .recognizeText, .stopRecognizingText, .addAnnotation, .removeAnnotation:
+            return
+        case let .changeAnnotation(_, old, new):
+            guard old.id == new.id else { throw DocumentPlanError.historyMismatch }
             return
         case let .remove(pages, from):
             (count, positions) = (pages.count, from)
@@ -150,6 +188,25 @@ public enum PlanOperation: Codable, Hashable, Sendable {
                 throw DocumentPlanError.unknownPage(id)
             }
             pages[position].rotation = pages[position].rotation.rotated(by: rotation)
+        }
+    }
+
+    private static func withPage(
+        _ id: PageRef.ID, in pages: inout [PageRef], _ change: (inout PageRef) throws -> Void
+    ) throws {
+        guard let position = pages.firstIndex(where: { $0.id == id }) else { throw DocumentPlanError.unknownPage(id) }
+        try change(&pages[position])
+    }
+
+    /// Ersetzt eine Anmerkung nur, wenn sie genau dem erwarteten Stand entspricht.
+    private static func replace(
+        _ expected: PageAnnotation, with new: PageAnnotation, on page: PageRef.ID, in pages: inout [PageRef]
+    ) throws {
+        try withPage(page, in: &pages) { ref in
+            guard let index = ref.annotations.firstIndex(where: { $0.id == expected.id }),
+                  ref.annotations[index] == expected
+            else { throw DocumentPlanError.historyMismatch }
+            ref.annotations[index] = new
         }
     }
 
