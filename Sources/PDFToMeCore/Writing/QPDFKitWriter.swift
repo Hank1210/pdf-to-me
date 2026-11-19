@@ -7,7 +7,8 @@ import QPDFKit
 /// interne Links (auf Seiten im Ergebnis umgeschrieben, sonst entfernt), das Inhaltsverzeichnis (aus den Quellen
 /// neu aufgebaut) und Formularfelder samt Formularverzeichnis. Die neue Datei kann mit AES-256 geschützt werden.
 /// Bilder werden zuerst mit `ImagePage.pdfData` zu einer einseitigen PDF. Seiten mit Texterkennung bekommen eine
-/// unsichtbare Textebene, die qpdf über die unveränderte Seite legt.
+/// unsichtbare Textebene, die qpdf über die unveränderte Seite legt. Eigene Anmerkungen kommen als echte
+/// PDF-Anmerkungen mit Erscheinungsbild dazu (`AnnotationPDF`).
 public struct QPDFKitWriter: PDFWriting {
     public let capabilities: WriterCapabilities = [.pageOperations]
 
@@ -66,6 +67,7 @@ public struct QPDFKitWriter: PDFWriting {
                 guard let index = indices[page.source], let source = plan.source(of: page) else { continue }
                 guard page.recognizesText else {
                     qk_add_page(composer, index, Int32(page.index), Int32(page.rotation.degrees))
+                    try Self.annotate(page, composer: composer, fileName: fileName)
                     continue
                 }
                 let key = TextRecognitionCache.Key(source: source, page: page)
@@ -89,6 +91,7 @@ public struct QPDFKitWriter: PDFWriting {
                     overlays[key] = overlay
                 }
                 qk_add_page_with_overlay(composer, index, Int32(page.index), Int32(page.rotation.degrees), overlays[key]!)
+                try Self.annotate(page, composer: composer, fileName: fileName)
             }
 
             if options.reduceImages {
@@ -102,6 +105,31 @@ public struct QPDFKitWriter: PDFWriting {
                 try? FileManager.default.removeItem(at: url)
                 throw WriterError.engineFailed(fileName: fileName, reason: status.message)
             }
+        }
+    }
+
+    // MARK: Anmerkungen
+
+    /// Hängt die eigenen Anmerkungen einer Seite an die zuletzt hinzugefügte Seite.
+    private static func annotate(_ page: PageRef, composer: OpaquePointer, fileName: String) throws {
+        for annotation in page.annotations {
+            let entry: AnnotationPDF.Entry
+            do {
+                entry = try AnnotationPDF.entry(for: annotation)
+            } catch {
+                throw WriterError.engineFailed(fileName: fileName, reason: "annotation appearance")
+            }
+            var index: Int32 = -1
+            let status = try call { error, length in
+                entry.appearance.withUnsafeBytes { bytes in
+                    qk_add_annotation(composer, entry.dictionary, bytes.baseAddress, bytes.count, &index, error,
+                                      length)
+                }
+            }
+            guard status.code == QK_OK else {
+                throw WriterError.engineFailed(fileName: fileName, reason: status.message)
+            }
+            qk_annotate_last_page(composer, index)
         }
     }
 

@@ -50,6 +50,16 @@ QKStatus qk_add_overlay(QKComposer *composer, const void *bytes, size_t length, 
 /// Drehung `rotation` dreht Seite und Überlagerung gemeinsam. Der Inhalt der Seite bleibt unverändert.
 void qk_add_page_with_overlay(QKComposer *composer, int source, int page_index, int rotation, int overlay);
 
+/// Fügt eine Anmerkung hinzu: `dictionary` ist ihr Wörterbuch in PDF-Schreibweise (ohne /AP und /P), `appearance`
+/// eine PDF, deren erste Seite (MediaBox = Größe von /Rect) das Erscheinungsbild ist. Beides wird kopiert und
+/// geprüft. Schreibt den Index der Anmerkung nach `index`.
+QKStatus qk_add_annotation(QKComposer *composer, const char *dictionary, const void *appearance, size_t length,
+                           int *index, char *error, size_t error_length);
+
+/// Hängt die Anmerkung `annotation` an die zuletzt hinzugefügte Seite. Jede Anmerkung gehört zu genau einer Seite.
+/// Vorhandene Anmerkungen der Seite bleiben; die neuen kommen danach (liegen also oben).
+void qk_annotate_last_page(QKComposer *composer, int annotation);
+
 /// Eckdaten eines Bildes (Image-XObject) für die Entscheidung, ob es verkleinert wird.
 typedef struct {
     int width;

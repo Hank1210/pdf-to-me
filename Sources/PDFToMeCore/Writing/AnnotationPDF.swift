@@ -1,0 +1,194 @@
+import CoreGraphics
+import CoreText
+import Foundation
+
+/// Übersetzt eine eigene Anmerkung (`PageAnnotation`) in ein PDF-Anmerkungswörterbuch und ein Erscheinungsbild.
+///
+/// Das Erscheinungsbild ist eine einseitige PDF in der Größe von `/Rect`, gezeichnet mit CoreGraphics; qpdf
+/// übernimmt sie als `/AP /N`. So sieht die Anmerkung in jedem Programm gleich aus, auch in solchen, die selbst
+/// kein Erscheinungsbild erzeugen. Alle Koordinaten sind die der Quellseite.
+///
+/// Das Wörterbuch enthält keinen Autor und kein Datum: Es soll nichts über die Person verraten, die gespeichert hat.
+enum AnnotationPDF {
+    /// Größe des Notizsymbols in Punkt (siehe `PageAnnotation.bounds`).
+    static let noteIconSize: CGFloat = 20
+
+    struct Entry {
+        /// Wörterbuch in PDF-Schreibweise, ohne `/AP` und `/P` (die setzt die Brücke).
+        let dictionary: String
+        /// Einseitige PDF, MediaBox = Größe von `/Rect`.
+        let appearance: Data
+    }
+
+    static func entry(for annotation: PageAnnotation) throws -> Entry {
+        let rect = annotation.bounds.integral.insetBy(dx: -1, dy: -1)
+        guard !rect.isNull, rect.width > 0, rect.height > 0 else { throw AnnotationPDFError.emptyAppearance }
+        return Entry(dictionary: dictionary(for: annotation, rect: rect),
+                     appearance: try appearance(for: annotation, rect: rect))
+    }
+
+    // MARK: Wörterbuch
+
+    static func dictionary(for annotation: PageAnnotation, rect: CGRect) -> String {
+        let color = annotation.color
+        var entries = [
+            "/Type /Annot",
+            "/Rect [\(numbers(rect.minX, rect.minY, rect.maxX, rect.maxY))]",
+            "/C [\(numbers(color.red, color.green, color.blue))]",
+            "/CA \(number(color.alpha))",
+            "/F 4",   // drucken
+            "/NM \(text(annotation.id.uuidString))",
+        ]
+        let border = "/BS << /W \(number(annotation.lineWidth)) /S /S >>"
+        switch annotation.kind {
+        case let .markup(style, lines):
+            let subtype = switch style {
+            case .highlight: "/Highlight"
+            case .underline: "/Underline"
+            case .strikeOut: "/StrikeOut"
+            }
+            entries.append("/Subtype \(subtype)")
+            // Je Zeile vier Punkte: oben links, oben rechts, unten links, unten rechts (wie Acrobat).
+            let quads = lines.map(\.cgRect).map {
+                numbers($0.minX, $0.maxY, $0.maxX, $0.maxY, $0.minX, $0.minY, $0.maxX, $0.minY)
+            }
+            entries.append("/QuadPoints [\(quads.joined(separator: " "))]")
+        case let .note(_, content):
+            entries += ["/Subtype /Text", "/Name /Comment", "/Open false", "/Contents \(text(content))"]
+        case let .ink(strokes):
+            let list = strokes.map { "[\($0.map { numbers($0.x, $0.y) }.joined(separator: " "))]" }
+            entries += ["/Subtype /Ink", "/InkList [\(list.joined(separator: " "))]", border]
+        case let .shape(style, _):
+            entries += ["/Subtype \(style == .rectangle ? "/Square" : "/Circle")", border]
+        case let .textBox(_, content, fontSize):
+            entries += [
+                "/Subtype /FreeText", "/Contents \(text(content))",
+                "/DA \(text("/Helv \(number(fontSize)) Tf \(numbers(color.red, color.green, color.blue)) rg"))",
+            ]
+            if annotation.textRotation != .none { entries.append("/Rotate \(annotation.textRotation.degrees)") }
+        }
+        return "<< \(entries.joined(separator: " ")) >>"
+    }
+
+    /// Text als UTF-16BE mit Byte-Order-Mark in Hex-Schreibweise: sicher für jedes Zeichen, ohne Maskieren.
+    static func text(_ string: String) -> String {
+        var bytes: [UInt8] = [0xFE, 0xFF]
+        for unit in string.utf16 { bytes += [UInt8(unit >> 8), UInt8(unit & 0xFF)] }
+        return "<" + bytes.map { String(format: "%02X", $0) }.joined() + ">"
+    }
+
+    private static func number(_ value: some BinaryFloatingPoint) -> String {
+        String(format: "%.3f", Double(value))
+    }
+
+    private static func numbers(_ values: Double...) -> String {
+        values.map(number).joined(separator: " ")
+    }
+
+    private static func numbers(_ values: CGFloat...) -> String {
+        values.map(number).joined(separator: " ")
+    }
+
+    // MARK: Erscheinungsbild
+
+    static func appearance(for annotation: PageAnnotation, rect: CGRect) throws -> Data {
+        let data = NSMutableData()
+        var box = CGRect(origin: .zero, size: rect.size)
+        guard let consumer = CGDataConsumer(data: data as CFMutableData),
+              let context = CGContext(consumer: consumer, mediaBox: &box, nil)
+        else { throw AnnotationPDFError.emptyAppearance }
+        context.beginPDFPage(nil)
+        // Ab hier in Koordinaten der Seite zeichnen.
+        context.translateBy(x: -rect.minX, y: -rect.minY)
+        let color = annotation.color
+        let cgColor = CGColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: color.alpha)
+        context.setStrokeColor(cgColor)
+        context.setFillColor(cgColor)
+        context.setLineWidth(annotation.lineWidth)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+
+        switch annotation.kind {
+        case let .markup(style, lines):
+            for line in lines.map(\.cgRect) {
+                switch style {
+                case .highlight:
+                    // Wie ein Textmarker: Die Farbe multipliziert sich mit dem Text darunter.
+                    context.setBlendMode(.multiply)
+                    context.fill(line)
+                case .underline, .strikeOut:
+                    let thickness = max(0.75, line.height * 0.07)
+                    let y = style == .underline ? line.minY + thickness : line.midY
+                    context.setLineWidth(thickness)
+                    context.move(to: CGPoint(x: line.minX, y: y))
+                    context.addLine(to: CGPoint(x: line.maxX, y: y))
+                    context.strokePath()
+                }
+            }
+        case let .note(point, _):
+            let icon = CGRect(x: point.x, y: point.y - noteIconSize, width: noteIconSize, height: noteIconSize)
+                .insetBy(dx: 1, dy: 1)
+            context.addPath(CGPath(roundedRect: icon, cornerWidth: 3, cornerHeight: 3, transform: nil))
+            context.fillPath()
+            context.setStrokeColor(CGColor(gray: 0.2, alpha: 1))
+            context.setLineWidth(1)
+            context.addPath(CGPath(roundedRect: icon, cornerWidth: 3, cornerHeight: 3, transform: nil))
+            context.strokePath()
+            for row in 1...3 {
+                let y = icon.maxY - CGFloat(row) * icon.height / 4
+                context.move(to: CGPoint(x: icon.minX + 4, y: y))
+                context.addLine(to: CGPoint(x: icon.maxX - 4, y: y))
+            }
+            context.strokePath()
+        case let .ink(strokes):
+            for stroke in strokes {
+                guard let first = stroke.first else { continue }
+                context.move(to: first.cgPoint)
+                if stroke.count == 1 {
+                    context.addLine(to: first.cgPoint)   // ein Punkt: runde Kappe ergibt einen Tupfer
+                } else {
+                    for point in stroke.dropFirst() { context.addLine(to: point.cgPoint) }
+                }
+                context.strokePath()
+            }
+        case let .shape(style, shapeRect):
+            let inner = shapeRect.cgRect
+            switch style {
+            case .rectangle: context.stroke(inner)
+            case .ellipse: context.strokeEllipse(in: inner)
+            }
+        case let .textBox(boxRect, content, fontSize):
+            drawText(content, fontSize: fontSize, color: cgColor, in: boxRect.cgRect,
+                     rotation: annotation.textRotation, context: context)
+        }
+        context.endPDFPage()
+        context.closePDF()
+        return data as Data
+    }
+
+    /// Text im Kasten, so gedreht, dass er aufrecht steht, wenn die Seite mit `rotation` angezeigt wird.
+    static func drawText(_ string: String, fontSize: Double, color: CGColor, in rect: CGRect, rotation: Rotation,
+                         context: CGContext) {
+        let turned = rotation == .quarter || rotation == .threeQuarters
+        let frameSize = turned ? CGSize(width: rect.height, height: rect.width) : rect.size
+        context.saveGState()
+        context.translateBy(x: rect.midX, y: rect.midY)
+        // Die Anzeige dreht im Uhrzeigersinn; der Text wird in Seitenkoordinaten gegen den Uhrzeigersinn gedreht.
+        context.rotate(by: CGFloat(rotation.degrees) * .pi / 180)
+        context.translateBy(x: -frameSize.width / 2, y: -frameSize.height / 2)
+        let font = CTFontCreateWithName("Helvetica" as CFString, CGFloat(fontSize), nil)
+        let attributed = NSAttributedString(string: string, attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
+        ])
+        let framesetter = CTFramesetterCreateWithAttributedString(attributed)
+        let path = CGPath(rect: CGRect(origin: .zero, size: frameSize).insetBy(dx: 2, dy: 2), transform: nil)
+        let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)
+        CTFrameDraw(frame, context)
+        context.restoreGState()
+    }
+}
+
+enum AnnotationPDFError: Error {
+    case emptyAppearance
+}

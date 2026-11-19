@@ -17,6 +17,8 @@ public enum VerificationFailure: Error, Equatable, Sendable {
     case outlineMissing(expected: Int, actual: Int)
     /// Felder sind zwar sichtbar, stehen aber nicht im Formularverzeichnis und lassen sich nicht mehr ausfüllen.
     case formFieldsNotFillable(missing: [String])
+    /// Eigene Anmerkungen fehlen auf der Seite oder ihr Text weicht ab.
+    case annotationsMissing(page: Int, expected: Int, actual: Int)
 
     /// Fester Name für das Protokoll, ohne Daten (Formularfeldnamen könnten Inhalt sein).
     var logName: StaticString {
@@ -31,6 +33,7 @@ public enum VerificationFailure: Error, Equatable, Sendable {
         case .formFieldsMissing: "formFieldsMissing"
         case .outlineMissing: "outlineMissing"
         case .formFieldsNotFillable: "formFieldsNotFillable"
+        case .annotationsMissing: "annotationsMissing"
         }
     }
 
@@ -64,6 +67,9 @@ public enum VerificationFailure: Error, Equatable, Sendable {
         case let .outlineMissing(expected, actual):
             loc("Im Inhaltsverzeichnis fehlen Einträge (\(actual) statt \(expected)).",
                 "Entries are missing from the table of contents (\(actual) instead of \(expected)).")
+        case let .annotationsMissing(page, expected, actual):
+            loc("Auf Seite \(page) fehlen Anmerkungen (\(actual) statt \(expected) vollständig).",
+                "Annotations are missing on page \(page) (\(actual) instead of \(expected) complete).")
         }
     }
 }
@@ -146,6 +152,20 @@ public enum SaveVerifier {
             let lines = (recognized?.lines ?? []).map { normalized($0.text) }.filter { !$0.isEmpty }
             if recognized == nil || !lines.allSatisfy(text.contains) {
                 failures.append(.recognizedTextMissing(page: index + 1))
+            }
+        }
+        // Eigene Anmerkungen: jede mit ihrer Kennung (/NM) auf ihrer Seite, Notiz- und Textbox-Texte unverändert.
+        for (index, ref) in plan.pages.enumerated() where !ref.annotations.isEmpty {
+            let found = ownAnnotations(on: written.page(at: index))
+            let complete = ref.annotations.filter { annotation in
+                guard let written = found[annotation.id.uuidString] else { return false }
+                switch annotation.kind {
+                case let .note(_, text), let .textBox(_, text, _): return (written.contents ?? "") == text
+                default: return true
+                }
+            }.count
+            if complete < ref.annotations.count {
+                failures.append(.annotationsMissing(page: index + 1, expected: ref.annotations.count, actual: complete))
             }
         }
         for index in 0..<reference.pageCount {
@@ -238,6 +258,17 @@ public enum SaveVerifier {
     private static func normalized(_ text: String?) -> String {
         (text ?? "").unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) }
             .map(String.init).joined()
+    }
+
+    /// Anmerkungen einer Seite nach ihrer Kennung `/NM`.
+    static func ownAnnotations(on page: PDFPage?) -> [String: PDFAnnotation] {
+        var result: [String: PDFAnnotation] = [:]
+        for annotation in page?.annotations ?? [] {
+            if let name = annotation.annotationKeyValues[PDFAnnotationKey(rawValue: "/NM")] as? String {
+                result[name] = annotation
+            }
+        }
+        return result
     }
 
     private static func links(on page: PDFPage) -> Int {
