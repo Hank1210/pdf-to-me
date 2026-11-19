@@ -10,6 +10,9 @@ import Foundation
 ///
 /// Das Wörterbuch enthält keinen Autor und kein Datum: Es soll nichts über die Person verraten, die gespeichert hat.
 public enum AnnotationPDF {
+    /// Deckkraft einer Markierung: hell genug, dass der Text darunter gut lesbar bleibt.
+    static let highlightOpacity: CGFloat = 0.4
+
     /// Größe des Notizsymbols in Punkt (siehe `PageAnnotation.bounds`).
     static let noteIconSize: CGFloat = 20
 
@@ -124,8 +127,10 @@ public enum AnnotationPDF {
             for line in lines.map(\.cgRect) {
                 switch style {
                 case .highlight:
-                    // Wie ein Textmarker: Die Farbe multipliziert sich mit dem Text darunter.
-                    context.setBlendMode(.multiply)
+                    // Halbtransparent, damit der Text darunter lesbar bleibt. Nicht über den Mischmodus
+                    // „Multiplizieren“: Die PDFView zeichnet Anmerkungen auf einer eigenen Ebene ohne den Text
+                    // darunter, dort würde die Farbe deckend.
+                    context.setFillColor(cgColor.copy(alpha: cgColor.alpha * highlightOpacity) ?? cgColor)
                     context.fill(line)
                 case .underline, .strikeOut:
                     let thickness = max(0.75, line.height * 0.07)

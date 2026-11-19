@@ -132,6 +132,19 @@ final class AnnotationWriterTests: XCTestCase {
         XCTAssertLessThan(color?.greenComponent ?? 1, 0.4)
     }
 
+    /// Eine Markierung deckt nicht ab, auch ohne Text darunter gezeichnet (so zeichnet die PDFView Anmerkungen).
+    func testHighlightIsTranslucentOnItsOwn() throws {
+        let highlight = PageAnnotation(kind: .markup(.highlight, lines: [PageRect(x: 0, y: 0, width: 10, height: 10)]),
+                                       color: .red)
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 10, height: 10, bitsPerComponent: 8, bytesPerRow: 40,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        AnnotationPDF.draw(highlight, in: context)
+        let alpha = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)[5 * 40 + 5 * 4 + 3]
+        XCTAssertGreaterThan(alpha, 50)
+        XCTAssertLessThan(alpha, 150, "Markierung ist deckend")
+    }
+
     /// Koordinaten gelten im Raum der Quellseite; gedreht wird die Seite, die Anmerkung dreht sich mit.
     func testRotatedPageKeepsAnnotationCoordinates() throws {
         var (plan, contents) = try load(corpus.pdf(named: "Brief", pages: 1))
