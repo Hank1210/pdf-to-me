@@ -32,7 +32,12 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         configureToolbar()
         window.initialFirstResponder = pdfView
 
-        working.onChange = { [weak self] in self?.model.previewDidChange() }
+        working.onChange = { [weak self] in
+            self?.model.previewDidChange()
+            self?.showAnnotationSelection()
+        }
+        model.onColorPicked = { [weak self] color in self?.recolorSelectedAnnotation(color) }
+        model.onToolLeftSelection = { [weak self] in self?.selectAnnotation(nil) }
         model.pdfView = pdfView
         model.commands = self
         shouldCascadeWindows = true
@@ -251,8 +256,15 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
     func rotateLeft(_ sender: Any?) { rotatePages(model.targetPageIDs, by: .threeQuarters) }
     func rotateRight(_ sender: Any?) { rotatePages(model.targetPageIDs, by: .quarter) }
 
-    /// Entf in der Seitenleiste oder „Bearbeiten → Löschen“.
-    @objc func delete(_ sender: Any?) { deletePages(model.targetPageIDs) }
+    /// Entf in der Seitenleiste oder „Seiten → Seiten löschen“. Ist eine eigene Anmerkung ausgewählt, wird sie
+    /// gelöscht; der Menüeintrag heißt dann „Anmerkung löschen“.
+    @objc func delete(_ sender: Any?) {
+        if model.selectedAnnotation != nil {
+            deleteSelectedAnnotation()
+        } else {
+            deletePages(model.targetPageIDs)
+        }
+    }
 
     func extractSelectedPages(_ sender: Any?) { extractPages(model.targetPageIDs) }
     func printSelectedPages(_ sender: Any?) { printPages(model.targetPageIDs) }
@@ -423,7 +435,12 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         let hasPages = !model.pageIDs.isEmpty
         switch menuItem.action {
-        case #selector(rotateLeft(_:)), #selector(rotateRight(_:)), #selector(delete(_:)),
+        case #selector(delete(_:)):
+            // Die Oberfläche sagt, was gelöscht wird.
+            menuItem.title = model.selectedAnnotation != nil ? loc("Anmerkung löschen", "Delete Annotation")
+                                                             : loc("Seiten löschen", "Delete Pages")
+            return hasPages
+        case #selector(rotateLeft(_:)), #selector(rotateRight(_:)),
              #selector(extractSelectedPages(_:)), #selector(printSelectedPages(_:)):
             return hasPages
         case #selector(saveCopy(_:)), #selector(saveReduced(_:)), #selector(splitDocument(_:)):
@@ -460,6 +477,7 @@ extension DocumentWindowController {
     /// Blendet die Anmerkungsleiste ein oder aus. Aus heißt: Maus und Trackpad verhalten sich wieder normal.
     func toggleAnnotationTools(_ sender: Any?) {
         model.annotating.toggle()
+        if !model.annotating { selectAnnotation(nil) }
         annotationBar?.isHidden = !model.annotating
         pdfView.clearSelection()
         window?.invalidateCursorRects(for: pdfView)
@@ -510,6 +528,82 @@ extension DocumentWindowController {
         }
         pdfDocument.perform(name) { working in
             try working.change { try $0.addAnnotations(additions) }
+        }
+    }
+}
+
+// MARK: - Eigene Anmerkungen bearbeiten
+
+extension DocumentWindowController {
+    var selectedAnnotation: PageAnnotation.ID? { model.selectedAnnotation }
+
+    func selectAnnotation(_ id: PageAnnotation.ID?) {
+        guard model.selectedAnnotation != id else { return }
+        model.selectedAnnotation = id
+        showAnnotationSelection()
+    }
+
+    /// Markiert die ausgewählte Anmerkung in der Vorschau, auch nach einer neuen Vorschau. Gibt es sie nicht mehr
+    /// (z. B. nach Rückgängig), wird die Auswahl aufgehoben.
+    func showAnnotationSelection() {
+        if let id = model.selectedAnnotation, model.working.plan.annotation(withID: id) == nil {
+            model.selectedAnnotation = nil
+        }
+        let document = model.document
+        for index in 0..<document.pageCount {
+            guard let page = document.page(at: index) else { continue }
+            var changed = false
+            for case let preview as PreviewAnnotation in page.annotations {
+                let selected = preview.annotation.id == model.selectedAnnotation
+                if preview.isSelected != selected {
+                    preview.isSelected = selected
+                    changed = true
+                }
+            }
+            if changed { pdfView.annotationsChanged(on: page) }
+        }
+    }
+
+    func change(_ annotation: PageAnnotation) {
+        pdfDocument?.perform(loc("Anmerkung verschieben", "Move Annotation")) { working in
+            try working.change { try $0.changeAnnotation(annotation) }
+        }
+    }
+
+    func editText(of annotation: PageAnnotation) {
+        var edited = annotation
+        switch annotation.kind {
+        case let .note(point, text):
+            guard let new = TextPrompt.ask(title: loc("Notiz", "Note"), initial: text,
+                                           confirm: loc("Ändern", "Change")) else { return }
+            edited.kind = .note(at: point, text: new)
+        case let .textBox(rect, text, size):
+            guard let new = TextPrompt.ask(title: loc("Textbox", "Text Box"), initial: text,
+                                           confirm: loc("Ändern", "Change")) else { return }
+            edited.kind = .textBox(rect: rect, text: new, fontSize: size)
+        default:
+            return
+        }
+        pdfDocument?.perform(loc("Anmerkung bearbeiten", "Edit Annotation")) { working in
+            try working.change { try $0.changeAnnotation(edited) }
+        }
+    }
+
+    func deleteSelectedAnnotation() {
+        guard let id = model.selectedAnnotation else { return }
+        model.selectedAnnotation = nil
+        pdfDocument?.perform(loc("Anmerkung löschen", "Delete Annotation")) { working in
+            try working.change { try $0.removeAnnotation(id) }
+        }
+    }
+
+    func recolorSelectedAnnotation(_ color: AnnotationColor) {
+        guard let id = model.selectedAnnotation,
+              let (page, index) = model.working.plan.annotation(withID: id) else { return }
+        var recolored = page.annotations[index]
+        recolored.color = color
+        pdfDocument?.perform(loc("Farbe ändern", "Change Color")) { working in
+            try working.change { try $0.changeAnnotation(recolored) }
         }
     }
 }

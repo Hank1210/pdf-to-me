@@ -12,6 +12,14 @@ protocol AnnotationInput: AnyObject {
     func add(_ annotation: PageAnnotation, on page: PDFPage)
     /// Eine Textauswahl soll markiert, unterstrichen oder durchgestrichen werden.
     func mark(_ selection: PDFSelection, style: PageAnnotation.MarkupStyle)
+    /// Die ausgewählte eigene Anmerkung, `nil` ohne Auswahl.
+    var selectedAnnotation: PageAnnotation.ID? { get }
+    func selectAnnotation(_ id: PageAnnotation.ID?)
+    /// Eine eigene Anmerkung wurde verschoben.
+    func change(_ annotation: PageAnnotation)
+    /// Doppelklick: den Text einer Notiz oder Textbox bearbeiten.
+    func editText(of annotation: PageAnnotation)
+    func deleteSelectedAnnotation()
 }
 
 /// `PDFView` mit Zeichenwerkzeugen. Ohne Anmerkungsmodus verhält sie sich wie eine normale `PDFView`.
@@ -30,6 +38,9 @@ final class AnnotatingPDFView: PDFView {
     private var draftStartInView: CGPoint = .zero
     private var draftAnnotation: PreviewAnnotation?
 
+    /// Verschieben einer ausgewählten Anmerkung: das Original, sein Platzhalter in der Vorschau und der Startpunkt.
+    private var moving: (annotation: PageAnnotation, preview: PreviewAnnotation, page: PDFPage, start: CGPoint)?
+
     // MARK: Maus
 
     override func mouseDown(with event: NSEvent) {
@@ -41,6 +52,10 @@ final class AnnotatingPDFView: PDFView {
             // Normale Textauswahl; je nach macOS-Version endet sie schon in `super.mouseDown`.
             super.mouseDown(with: event)
             if NSEvent.pressedMouseButtons & 1 == 0 { finishMarkup(style) }
+            return
+        }
+        if tool == .select {
+            selectOrBeginMove(with: event)
             return
         }
         guard tool.draws else {
@@ -63,6 +78,11 @@ final class AnnotatingPDFView: PDFView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if let moving {
+            let point = convert(convert(event.locationInWindow, from: nil), to: moving.page)
+            showMove(dx: point.x - moving.start.x, dy: point.y - moving.start.y)
+            return
+        }
         guard let page = draftPage else {
             super.mouseDragged(with: event)
             return
@@ -77,6 +97,11 @@ final class AnnotatingPDFView: PDFView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if let moving {
+            let point = convert(convert(event.locationInWindow, from: nil), to: moving.page)
+            finishMove(dx: point.x - moving.start.x, dy: point.y - moving.start.y)
+            return
+        }
         if let style = input?.activeTool?.markupStyle {
             super.mouseUp(with: event)
             finishMarkup(style)
@@ -89,6 +114,60 @@ final class AnnotatingPDFView: PDFView {
         let annotation = makeAnnotation(final: true)
         resetDraft()
         if let annotation { input?.add(annotation, on: page) }
+    }
+
+    // MARK: Auswählen und Verschieben
+
+    private func selectOrBeginMove(with event: NSEvent) {
+        let viewPoint = convert(event.locationInWindow, from: nil)
+        guard let page = page(for: viewPoint, nearest: false),
+              let hit = page.previewAnnotation(at: convert(viewPoint, to: page))
+        else {
+            // Daneben geklickt: Auswahl aufheben, sonst normale Textauswahl.
+            input?.selectAnnotation(nil)
+            super.mouseDown(with: event)
+            return
+        }
+        input?.selectAnnotation(hit.annotation.id)
+        if event.clickCount == 2 {
+            input?.editText(of: hit.annotation)
+            return
+        }
+        moving = (hit.annotation, hit, page, convert(viewPoint, to: page))
+    }
+
+    /// Zeigt die Anmerkung während des Ziehens an der neuen Stelle.
+    private func showMove(dx: CGFloat, dy: CGFloat) {
+        guard let moving else { return }
+        moving.page.removeAnnotation(draftAnnotation ?? moving.preview)
+        let moved = PreviewAnnotation(moving.annotation.moved(dx: dx, dy: dy), isSelected: true)
+        moving.page.addAnnotation(moved)
+        draftAnnotation = moved
+        annotationsChanged(on: moving.page)
+    }
+
+    private func finishMove(dx: CGFloat, dy: CGFloat) {
+        guard let moving else { return }
+        self.moving = nil
+        if let draftAnnotation {
+            moving.page.removeAnnotation(draftAnnotation)
+            moving.page.addAnnotation(moving.preview)
+            self.draftAnnotation = nil
+            annotationsChanged(on: moving.page)
+        }
+        // Ein bloßer Klick wählt nur aus.
+        guard hypot(dx, dy) >= 0.5 else { return }
+        input?.change(moving.annotation.moved(dx: dx, dy: dy))
+    }
+
+    override func keyDown(with event: NSEvent) {
+        // Rückschritt oder Entf löscht die ausgewählte eigene Anmerkung.
+        if input?.selectedAnnotation != nil, [51, 117].contains(event.keyCode),
+           event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
+            input?.deleteSelectedAnnotation()
+            return
+        }
+        super.keyDown(with: event)
     }
 
     // MARK: Entwurf

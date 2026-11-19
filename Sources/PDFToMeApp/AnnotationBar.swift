@@ -28,6 +28,7 @@ struct AnnotationBar: View {
                     let selected = model.annotationColor == entry.color
                     Button {
                         model.annotationColor = entry.color
+                        model.onColorPicked?(entry.color)
                     } label: {
                         Circle()
                             .fill(Color(.sRGB, red: entry.color.red, green: entry.color.green,

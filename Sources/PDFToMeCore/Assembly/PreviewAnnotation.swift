@@ -7,11 +7,19 @@ import PDFKit
 public final class PreviewAnnotation: PDFAnnotation {
     /// Die Anmerkung aus dem Plan, die hier angezeigt wird.
     public let annotation: PageAnnotation
+    /// Ausgewählt: mit gestricheltem Rahmen. Nur auf dem Bildschirm; gedruckt wird aus einer eigenen Vorschau.
+    public var isSelected = false
 
-    public init(_ annotation: PageAnnotation) {
+    /// Abstand des Auswahlrahmens zur Anmerkung in Punkt.
+    static let selectionMargin: CGFloat = 3
+
+    public init(_ annotation: PageAnnotation, isSelected: Bool = false) {
         self.annotation = annotation
-        // Als „Square“ ohne eigene PDFKit-Interaktion; gezeichnet wird in `draw(with:in:)`.
-        super.init(bounds: annotation.bounds.insetBy(dx: -1, dy: -1), forType: .square, withProperties: nil)
+        self.isSelected = isSelected
+        // Als „Square“ ohne eigene PDFKit-Interaktion; gezeichnet wird in `draw(with:in:)`. Platz für den Rahmen.
+        let margin = Self.selectionMargin + 1
+        super.init(bounds: annotation.bounds.insetBy(dx: -margin, dy: -margin), forType: .square,
+                   withProperties: nil)
         shouldPrint = true
     }
 
@@ -20,6 +28,13 @@ public final class PreviewAnnotation: PDFAnnotation {
 
     override public func draw(with box: PDFDisplayBox, in context: CGContext) {
         AnnotationPDF.draw(annotation, in: context)
+        guard isSelected else { return }
+        context.saveGState()
+        context.setStrokeColor(CGColor(srgbRed: 0.1, green: 0.45, blue: 1, alpha: 1))
+        context.setLineWidth(1)
+        context.setLineDash(phase: 0, lengths: [4, 3])
+        context.stroke(annotation.bounds.insetBy(dx: -Self.selectionMargin, dy: -Self.selectionMargin))
+        context.restoreGState()
     }
 }
 

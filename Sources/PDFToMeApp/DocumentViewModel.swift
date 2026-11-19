@@ -32,13 +32,26 @@ final class DocumentViewModel {
     var sidebarMode: SidebarMode = .thumbnails
     /// Anmerkungsmodus: Die Leiste ist sichtbar und Maus und Trackpad zeichnen mit `annotationTool`.
     var annotating = false
-    var annotationTool: AnnotationTool = .highlight
+    var annotationTool: AnnotationTool = .highlight {
+        // Mit einem anderen Werkzeug gibt es keine Auswahl.
+        didSet { if annotationTool != .select { onToolLeftSelection?() } }
+    }
+    @ObservationIgnored var onToolLeftSelection: (() -> Void)?
     var annotationColor: AnnotationColor = .yellow
+    /// Die ausgewählte eigene Anmerkung (Werkzeug „Auswählen“).
+    var selectedAnnotation: PageAnnotation.ID?
+    /// Wird aufgerufen, wenn in der Leiste eine Farbe gewählt wird (färbt eine ausgewählte Anmerkung um).
+    @ObservationIgnored var onColorPicked: ((AnnotationColor) -> Void)?
 
     /// Kurzer Hinweis in der Leiste, was das gewählte Werkzeug tut.
     var annotationHint: String {
         switch annotationTool {
-        case .select: loc("Klicken Sie in den Text, um ihn auszuwählen.", "Click into the text to select it.")
+        case .select:
+            selectedAnnotation == nil
+                ? loc("Eigene Anmerkung anklicken, um sie zu verschieben oder zu löschen.",
+                      "Click an own annotation to move or delete it.")
+                : loc("Ziehen verschiebt, Doppelklick bearbeitet den Text, ⌫ löscht.",
+                      "Drag to move, double-click to edit text, ⌫ to delete.")
         case .highlight, .underline, .strikeOut:
             loc("Text mit der Maus auswählen.", "Select text with the mouse.")
         case .note: loc("Auf die Seite klicken.", "Click on the page.")
