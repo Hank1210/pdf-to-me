@@ -38,8 +38,12 @@ final class DocumentViewModel {
     }
     @ObservationIgnored var onToolLeftSelection: (() -> Void)?
     var annotationColor: AnnotationColor = .yellow
-    /// Die ausgewählte eigene Anmerkung (Werkzeug „Auswählen“).
-    var selectedAnnotation: PageAnnotation.ID?
+    /// Die ausgewählte Anmerkung (Werkzeug „Auswählen“).
+    var selection: AnnotationSelection?
+    /// Die ausgewählte eigene Anmerkung, `nil` ohne Auswahl oder bei einer aus der Datei.
+    var selectedOwnAnnotation: PageAnnotation.ID? {
+        if case let .own(id) = selection { id } else { nil }
+    }
     /// Wird aufgerufen, wenn in der Leiste eine Farbe gewählt wird (färbt eine ausgewählte Anmerkung um).
     @ObservationIgnored var onColorPicked: ((AnnotationColor) -> Void)?
 
@@ -47,11 +51,16 @@ final class DocumentViewModel {
     var annotationHint: String {
         switch annotationTool {
         case .select:
-            selectedAnnotation == nil
-                ? loc("Eigene Anmerkung anklicken, um sie zu verschieben oder zu löschen.",
-                      "Click an own annotation to move or delete it.")
-                : loc("Ziehen verschiebt, Doppelklick bearbeitet den Text, ⌫ löscht.",
-                      "Drag to move, double-click to edit text, ⌫ to delete.")
+            switch selection {
+            case nil:
+                loc("Anmerkung anklicken, um sie auszuwählen.", "Click an annotation to select it.")
+            case .own:
+                loc("Ziehen verschiebt, Doppelklick bearbeitet den Text, ⌫ löscht.",
+                    "Drag to move, double-click to edit text, ⌫ to delete.")
+            case .source:
+                loc("Anmerkung aus der Datei: ⌫ löscht sie samt Antworten.",
+                    "Annotation from the file: ⌫ deletes it with its replies.")
+            }
         case .highlight, .underline, .strikeOut:
             loc("Text mit der Maus auswählen.", "Select text with the mouse.")
         case .note: loc("Auf die Seite klicken.", "Click on the page.")
@@ -186,4 +195,10 @@ final class DocumentViewModel {
     }
 
     var matchCount: Int { DocumentSearch.count(searchResults) }
+}
+
+/// Die ausgewählte Anmerkung: eine eigene aus dem Plan oder eine aus einer Quelldatei.
+enum AnnotationSelection: Equatable {
+    case own(PageAnnotation.ID)
+    case source(SourceAnnotationRef)
 }

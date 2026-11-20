@@ -12,9 +12,12 @@ protocol AnnotationInput: AnyObject {
     func add(_ annotation: PageAnnotation, on page: PDFPage)
     /// Eine Textauswahl soll markiert, unterstrichen oder durchgestrichen werden.
     func mark(_ selection: PDFSelection, style: PageAnnotation.MarkupStyle)
-    /// Die ausgewählte eigene Anmerkung, `nil` ohne Auswahl.
-    var selectedAnnotation: PageAnnotation.ID? { get }
+    /// Ob eine Anmerkung ausgewählt ist, eigene oder aus der Datei.
+    var hasAnnotationSelection: Bool { get }
+    /// Wählt eine eigene Anmerkung aus, `nil` hebt die Auswahl auf.
     func selectAnnotation(_ id: PageAnnotation.ID?)
+    /// Wählt die oberste löschbare Anmerkung aus der Datei an einem Punkt der Seite aus. `false`, wenn dort keine ist.
+    func selectSourceAnnotation(at point: CGPoint, on page: PDFPage) -> Bool
     /// Eine eigene Anmerkung wurde verschoben.
     func change(_ annotation: PageAnnotation)
     /// Doppelklick: den Text einer Notiz oder Textbox bearbeiten.
@@ -120,9 +123,15 @@ final class AnnotatingPDFView: PDFView {
 
     private func selectOrBeginMove(with event: NSEvent) {
         let viewPoint = convert(event.locationInWindow, from: nil)
-        guard let page = page(for: viewPoint, nearest: false),
-              let hit = page.previewAnnotation(at: convert(viewPoint, to: page))
-        else {
+        guard let page = page(for: viewPoint, nearest: false) else {
+            input?.selectAnnotation(nil)
+            super.mouseDown(with: event)
+            return
+        }
+        let pagePoint = convert(viewPoint, to: page)
+        guard let hit = page.previewAnnotation(at: pagePoint) else {
+            // Eine Anmerkung aus der Datei lässt sich nur auswählen (und löschen), nicht verschieben.
+            if input?.selectSourceAnnotation(at: pagePoint, on: page) == true { return }
             // Daneben geklickt: Auswahl aufheben, sonst normale Textauswahl.
             input?.selectAnnotation(nil)
             super.mouseDown(with: event)
@@ -161,8 +170,8 @@ final class AnnotatingPDFView: PDFView {
     }
 
     override func keyDown(with event: NSEvent) {
-        // Rückschritt oder Entf löscht die ausgewählte eigene Anmerkung.
-        if input?.selectedAnnotation != nil, [51, 117].contains(event.keyCode),
+        // Rückschritt oder Entf löscht die ausgewählte Anmerkung.
+        if input?.hasAnnotationSelection == true, [51, 117].contains(event.keyCode),
            event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
             input?.deleteSelectedAnnotation()
             return

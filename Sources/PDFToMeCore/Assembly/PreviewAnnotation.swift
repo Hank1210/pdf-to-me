@@ -38,6 +38,27 @@ public final class PreviewAnnotation: PDFAnnotation {
     }
 }
 
+/// Gestrichelter Auswahlrahmen um eine Anmerkung aus einer Quelldatei. Nur in der Vorschau, nie gespeichert.
+public final class SelectionFrame: PDFAnnotation {
+    public init(around bounds: CGRect) {
+        let margin = PreviewAnnotation.selectionMargin
+        super.init(bounds: bounds.insetBy(dx: -margin - 1, dy: -margin - 1), forType: .square, withProperties: nil)
+        shouldPrint = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override public func draw(with box: PDFDisplayBox, in context: CGContext) {
+        context.saveGState()
+        context.setStrokeColor(CGColor(srgbRed: 0.1, green: 0.45, blue: 1, alpha: 1))
+        context.setLineWidth(1)
+        context.setLineDash(phase: 0, lengths: [4, 3])
+        context.stroke(bounds.insetBy(dx: 1, dy: 1))
+        context.restoreGState()
+    }
+}
+
 extension PDFPage {
     /// Die oberste eigene Anmerkung an einem Punkt der Seite, mit etwas Spielraum für dünne Striche.
     public func previewAnnotation(at point: CGPoint) -> PreviewAnnotation? {
