@@ -18,6 +18,8 @@ protocol AnnotationInput: AnyObject {
     func selectAnnotation(_ id: PageAnnotation.ID?)
     /// Wählt die oberste löschbare Anmerkung aus der Datei an einem Punkt der Seite aus. `false`, wenn dort keine ist.
     func selectSourceAnnotation(at point: CGPoint, on page: PDFPage) -> Bool
+    /// Der lesbare Text eines Kommentars oder einer Notiz an einem Punkt der Seite, `nil`, wenn dort keiner ist.
+    func comment(at point: CGPoint, on page: PDFPage) -> AnnotationComment?
     /// Eine eigene Anmerkung wurde verschoben.
     func change(_ annotation: PageAnnotation)
     /// Doppelklick: den Text einer Notiz oder Textbox bearbeiten.
@@ -44,10 +46,14 @@ final class AnnotatingPDFView: PDFView {
     /// Verschieben einer ausgewählten Anmerkung: das Original, sein Platzhalter in der Vorschau und der Startpunkt.
     private var moving: (annotation: PageAnnotation, preview: PreviewAnnotation, page: PDFPage, start: CGPoint)?
 
+    private var commentPopover: NSPopover?
+
     // MARK: Maus
 
     override func mouseDown(with event: NSEvent) {
         guard let tool = input?.activeTool else {
+            // Lesen: Ein Klick auf einen Kommentar zeigt seinen Text.
+            if showComment(at: convert(event.locationInWindow, from: nil)) { return }
             super.mouseDown(with: event)
             return
         }
@@ -119,6 +125,22 @@ final class AnnotatingPDFView: PDFView {
         if let annotation { input?.add(annotation, on: page) }
     }
 
+    // MARK: Kommentare lesen
+
+    /// Zeigt den Text eines Kommentars an der Stelle in einem kleinen Fenster. `false`, wenn dort keiner ist.
+    private func showComment(at viewPoint: CGPoint) -> Bool {
+        guard let page = page(for: viewPoint, nearest: false),
+              let comment = input?.comment(at: convert(viewPoint, to: page), on: page)
+        else { return false }
+        commentPopover?.close()
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = CommentViewController(comment)
+        popover.show(relativeTo: convert(comment.bounds, from: page), of: self, preferredEdge: .maxY)
+        commentPopover = popover
+        return true
+    }
+
     // MARK: Auswählen und Verschieben
 
     private func selectOrBeginMove(with event: NSEvent) {
@@ -131,7 +153,10 @@ final class AnnotatingPDFView: PDFView {
         let pagePoint = convert(viewPoint, to: page)
         guard let hit = page.previewAnnotation(at: pagePoint) else {
             // Eine Anmerkung aus der Datei lässt sich nur auswählen (und löschen), nicht verschieben.
-            if input?.selectSourceAnnotation(at: pagePoint, on: page) == true { return }
+            if input?.selectSourceAnnotation(at: pagePoint, on: page) == true {
+                _ = showComment(at: viewPoint)
+                return
+            }
             // Daneben geklickt: Auswahl aufheben, sonst normale Textauswahl.
             input?.selectAnnotation(nil)
             super.mouseDown(with: event)

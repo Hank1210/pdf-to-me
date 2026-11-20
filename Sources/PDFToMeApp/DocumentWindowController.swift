@@ -554,6 +554,29 @@ extension DocumentWindowController {
         return true
     }
 
+    func comment(at point: CGPoint, on page: PDFPage) -> AnnotationComment? {
+        // Eigene Notiz: ihr Text. Eigene Textboxen zeigen ihren Text ohnehin.
+        if let own = page.previewAnnotation(at: point) {
+            guard case let .note(_, text) = own.annotation.kind, !text.isEmpty else { return nil }
+            return AnnotationComment(author: nil, text: text, bounds: own.annotation.bounds)
+        }
+        // Aus der Datei: die oberste löschbare Anmerkung an der Stelle (keine Links, keine Formularfelder).
+        let preview = model.working.preview
+        for annotation in page.annotations.reversed() {
+            guard annotation.type != "Popup", !(annotation is SelectionFrame),
+                  annotation.bounds.insetBy(dx: -2, dy: -2).contains(point),
+                  let ref = preview.sourceAnnotation(for: annotation)
+            else { continue }
+            let shown = preview.shownAnnotation(ref) ?? annotation
+            let text = (shown.contents ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            // Eine Textbox zeigt ihren Text schon auf der Seite.
+            guard !text.isEmpty, shown.type != "FreeText" else { return nil }
+            let author = shown.userName.flatMap { $0.isEmpty ? nil : $0 }
+            return AnnotationComment(author: author, text: text, bounds: shown.bounds)
+        }
+        return nil
+    }
+
     private func select(_ selection: AnnotationSelection?) {
         guard model.selection != selection else { return }
         model.selection = selection
