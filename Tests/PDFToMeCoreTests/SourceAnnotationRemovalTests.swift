@@ -166,6 +166,53 @@ final class SourceAnnotationRemovalTests: XCTestCase {
         XCTAssertEqual(failures, [.removedAnnotationsPresent(page: 1, count: 4)])
     }
 
+    /// So speichert Vorschau Kommentare zu Markierungen: Die Markierung trägt den Text, das Popup verweist nur mit
+    /// `/Parent` auf sie. PDFKit lässt solche Popups beim Kopieren weg.
+    private func previewStylePDF() throws -> URL {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Annots [4 0 R 5 0 R 6 0 R 7 0 R] >>",
+            "<< /Type /Annot /Subtype /Link /Rect [72 600 200 620] /A << /S /URI /URI (https://example.org) >> >>",
+            "<< /Type /Annot /Subtype /Highlight /Rect [72 738 240 762] /C [1 1 0] "
+                + "/QuadPoints [72 762 240 762 72 738 240 738] >>",
+            "<< /Type /Annot /Subtype /Highlight /Rect [72 638 240 662] /C [1 1 0] /Contents (Kommentar) "
+                + "/QuadPoints [72 662 240 662 72 638 240 638] >>",
+            "<< /Type /Annot /Subtype /Popup /Rect [300 600 480 700] /Parent 6 0 R /Open false >>",
+        ]
+        let url = corpus.url("PreviewStyle.pdf")
+        try Data(TestCorpus.pdfFile(objects: objects).utf8).write(to: url)
+        return url
+    }
+
+    func testCommentOnHighlightCanBeSelectedReadAndDeleted() throws {
+        let document = try open(previewStylePDF())
+        let source = try XCTUnwrap(document.contents[document.plan.sources[0].id])
+        guard case let .pdf(sourceDocument, _) = source else { return XCTFail() }
+        // Auswählbar, und die Vorschau zeigt den Kommentar wieder in einem Popup.
+        let page = try XCTUnwrap(document.preview.document.page(at: 0))
+        let ref = SourceAnnotationRef(page: document.plan.pages[0].id, index: 2)
+        let highlight = try XCTUnwrap(document.preview.shownAnnotation(ref))
+        XCTAssertEqual(highlight.contents, "Kommentar")
+        XCTAssertEqual(highlight.popup?.contents, "Kommentar")
+        XCTAssertTrue(page.annotations.contains { $0 === highlight.popup })
+        XCTAssertEqual(page.annotations.filter { $0.type == "Popup" }.count, 1)
+        // Auch wenn PDFKit das Popup beim nächsten Zusammensetzen anders kopiert.
+        let again = try PlanAssembler.assemble(document.plan, contents: document.contents)
+        XCTAssertEqual(again.shownAnnotation(ref)?.popup?.contents, "Kommentar")
+        XCTAssertEqual(again.document.page(at: 0)?.annotations.filter { $0.type == "Popup" }.count, 1)
+        // Die geladene Quelle bleibt unverändert.
+        XCTAssertEqual(types(sourceDocument.page(at: 0)), ["Link", "Highlight", "Highlight", "Popup"])
+        XCTAssertNil(sourceDocument.page(at: 0)?.annotations[2].popup)
+
+        // Löschen nimmt das Popup mit.
+        XCTAssertTrue(try document.removeSourceAnnotation(ref))
+        XCTAssertEqual(document.plan.pages[0].removedSourceAnnotations, [2, 3])
+        XCTAssertEqual(types(document.preview.document.page(at: 0)), ["Link", "Highlight"])
+        let written = try save(document)
+        XCTAssertEqual(types(written.page(at: 0)), ["Link", "Highlight"])
+    }
+
     /// Eine beschädigte Sitzung mit unsinnigen Positionen wird abgelehnt.
     func testInvalidPositionsAreRejected() throws {
         let document = try open(commentedPDF())

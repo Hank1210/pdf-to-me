@@ -78,6 +78,8 @@ public enum PlanAssembler {
         // Anmerkungen der Quellen, die die Kopie nicht zeigt: als eigene übernommene und gelöschte.
         var hidden: [(page: PDFPage, annotations: [PDFAnnotation])] = []
         var mapped: [(annotation: PDFAnnotation, ref: SourceAnnotationRef, primary: Bool)] = []
+        // Popups, die PDFKit nicht mit ihrer Anmerkung verbunden kopiert hat: Anmerkung der Kopie, Lage des Popups.
+        var lostPopups: [(page: PDFPage, parent: PDFAnnotation, bounds: CGRect, ref: SourceAnnotationRef)] = []
 
         for ref in plan.pages {
             guard let source = plan.source(of: ref), let content = contents[ref.source] else {
@@ -100,7 +102,20 @@ public enum PlanAssembler {
                    let counterparts = SourceAnnotations.counterparts(of: original.annotations, on: page.annotations) {
                     let omitted = Set(info.takenOver.map(\.index)).union(ref.removedSourceAnnotations)
                     var removed: [PDFAnnotation] = []
-                    for (index, annotation) in counterparts.enumerated() {
+                    for (index, counterpart) in counterparts.enumerated() {
+                        // Ein Popup, auf das seine Anmerkung nicht verweist (so speichert Vorschau Kommentare zu
+                        // Markierungen): PDFKit lässt es beim Kopieren weg oder kopiert es ohne Verbindung zur
+                        // Anmerkung, je nachdem, ob das Original schon gelesen wurde. Beim Anklicken zeigt es dann
+                        // ein leeres Popup. Deshalb bekommt die Kopie ein neues, mit dem Text der Anmerkung.
+                        if info.entries[index].subtype == "Popup", let parent = info.entries[index].parent,
+                           !omitted.contains(parent), !omitted.contains(index), counterparts.indices.contains(parent),
+                           let shown = counterparts[parent], shown.popup == nil {
+                            if let counterpart { removed.append(counterpart) }
+                            lostPopups.append((page, shown, original.annotations[index].bounds,
+                                               SourceAnnotationRef(page: ref.id, index: parent)))
+                            continue
+                        }
+                        guard let annotation = counterpart else { continue }
                         // Jeweils mit dem Popup, das PDFKit der Kopie einer Notiz dazugibt.
                         let popup = annotation.popup.map { [$0] } ?? []
                         if omitted.contains(index) {
@@ -127,6 +142,14 @@ public enum PlanAssembler {
             remapLinks(on: page, original: original, firstCopy: firstCopy)
         }
         // Erst jetzt entfernen und hinzufügen: `remapLinks` erwartet auf der Kopie genau die Anmerkungen des Originals.
+        for (page, parent, bounds, ref) in lostPopups {
+            // Ein neues Objekt, keine Kopie: verändert die geladene Quelle nicht (abgesichert in den Tests).
+            let popup = PDFAnnotation(bounds: bounds, forType: .popup, withProperties: nil)
+            popup.contents = parent.contents
+            page.addAnnotation(popup)
+            parent.popup = popup
+            mapped.append((popup, ref, false))
+        }
         for (page, annotations) in hidden {
             for annotation in annotations where page.annotations.contains(annotation) {
                 page.removeAnnotation(annotation)
@@ -161,7 +184,8 @@ public enum PlanAssembler {
         // Die Kopie hat dieselben Anmerkungen in derselben Reihenfolge (plus Popups zu Notizen). Sonst lieber nichts
         // anfassen.
         guard let copied = SourceAnnotations.counterparts(of: originals, on: page.annotations) else { return }
-        for (source, copy) in zip(originals, copied) {
+        for (source, counterpart) in zip(originals, copied) {
+            guard let copy = counterpart else { continue }
             let destination = (source.action as? PDFActionGoTo)?.destination ?? source.destination
             guard let destination, let target = destination.page, target.document === original.document else {
                 continue

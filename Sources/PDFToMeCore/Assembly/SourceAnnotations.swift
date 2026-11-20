@@ -290,18 +290,27 @@ public enum SourceAnnotations {
     // MARK: Zuordnung in PDFKit
 
     /// Ordnet den Anmerkungen einer Quellseite ihre Gegenstücke auf einer Kopie (`PDFPage.copy()`) zu, in derselben
-    /// Reihenfolge. PDFKit legt auf der Kopie zu Notizen ohne eigenes Popup eines an; solche zusätzlichen Popups
-    /// werden übersprungen. `nil`, wenn die Listen nicht zusammenpassen.
-    public static func counterparts(of original: [PDFAnnotation], on copy: [PDFAnnotation]) -> [PDFAnnotation]? {
-        var result: [PDFAnnotation] = []
+    /// Reihenfolge. Zwei Eigenheiten von PDFKit:
+    /// - Zu Notizen ohne eigenes Popup legt es auf der Kopie eines an; solche zusätzlichen Popups werden übersprungen.
+    /// - Ein Popup, auf das seine Anmerkung nicht mit `/Popup` verweist (nur das Popup mit `/Parent` auf sie, so
+    ///   speichert Vorschau Kommentare zu Markierungen), lässt es auf der Kopie weg; dessen Gegenstück ist `nil`.
+    ///
+    /// `nil`, wenn die Listen nicht zusammenpassen.
+    public static func counterparts(of original: [PDFAnnotation], on copy: [PDFAnnotation]) -> [PDFAnnotation?]? {
+        var result: [PDFAnnotation?] = []
         var position = 0
         for annotation in original {
             while position < copy.count, copy[position].type != annotation.type, copy[position].type == "Popup" {
                 position += 1
             }
-            guard position < copy.count, copy[position].type == annotation.type else { return nil }
-            result.append(copy[position])
-            position += 1
+            if position < copy.count, copy[position].type == annotation.type {
+                result.append(copy[position])
+                position += 1
+            } else if annotation.type == "Popup" {
+                result.append(nil)
+            } else {
+                return nil
+            }
         }
         // Übrig dürfen nur zusätzliche Popups sein.
         guard copy[position...].allSatisfy({ $0.type == "Popup" }) else { return nil }
