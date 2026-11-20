@@ -3,10 +3,51 @@ import Foundation
 import PDFKit
 
 /// Ein aus einem Plan zusammengesetztes `PDFDocument` und die Zuordnung seiner Seiten zum Plan.
+/// Eine Anmerkung aus einer Quelldatei auf einer Seite des Plans: Position in `/Annots` der Quellseite.
+public struct SourceAnnotationRef: Hashable, Sendable {
+    public let page: PageRef.ID
+    public let index: Int
+
+    public init(page: PageRef.ID, index: Int) {
+        self.page = page
+        self.index = index
+    }
+}
+
 public struct AssembledDocument {
     public let document: PDFDocument
     /// `pageIDs[i]` ist die Kennung der Seite an Position `i` im Dokument, in der Reihenfolge des Plans.
     public let pageIDs: [PageRef.ID]
+    /// Löschbare Anmerkungen der Quellen in der Vorschau (keine Links, keine Formularfelder), auch die Popups, die
+    /// PDFKit Notizen auf Kopien dazugibt.
+    private let sourceAnnotations: [ObjectIdentifier: SourceAnnotationRef]
+    /// Umgekehrt: die angezeigte Anmerkung zu einer Anmerkung der Quelle (ohne zusätzliche Popups).
+    private let shownAnnotations: [SourceAnnotationRef: PDFAnnotation]
+
+    init(document: PDFDocument, pageIDs: [PageRef.ID],
+         sourceAnnotations: [(annotation: PDFAnnotation, ref: SourceAnnotationRef, primary: Bool)] = []) {
+        self.document = document
+        self.pageIDs = pageIDs
+        var byObject: [ObjectIdentifier: SourceAnnotationRef] = [:]
+        var byRef: [SourceAnnotationRef: PDFAnnotation] = [:]
+        for item in sourceAnnotations {
+            byObject[ObjectIdentifier(item.annotation)] = item.ref
+            if item.primary { byRef[item.ref] = item.annotation }
+        }
+        self.sourceAnnotations = byObject
+        self.shownAnnotations = byRef
+    }
+
+    /// Zu welcher löschbaren Anmerkung einer Quelle eine angezeigte Anmerkung gehört; `nil` für eigene, Links,
+    /// Formularfelder und alles andere.
+    public func sourceAnnotation(for annotation: PDFAnnotation) -> SourceAnnotationRef? {
+        sourceAnnotations[ObjectIdentifier(annotation)]
+    }
+
+    /// Die angezeigte Anmerkung zu einer Anmerkung der Quelle; `nil`, wenn sie (nicht mehr) angezeigt wird.
+    public func shownAnnotation(_ ref: SourceAnnotationRef) -> PDFAnnotation? {
+        shownAnnotations[ref]
+    }
 
     public func pageID(of page: PDFPage) -> PageRef.ID? {
         let index = document.index(for: page)
@@ -34,8 +75,9 @@ public enum PlanAssembler {
         // Quellseite (als Objekt) → erstes Vorkommen im neuen Dokument.
         var firstCopy: [ObjectIdentifier: PDFPage] = [:]
         var copies: [(copy: PDFPage, original: PDFPage)] = []
-        // Von PDF to me geschriebene Anmerkungen der Quellen, die als eigene im Plan stehen: Die Kopie zeigt sie nicht.
-        var takenOver: [(page: PDFPage, annotations: [PDFAnnotation])] = []
+        // Anmerkungen der Quellen, die die Kopie nicht zeigt: als eigene übernommene und gelöschte.
+        var hidden: [(page: PDFPage, annotations: [PDFAnnotation])] = []
+        var mapped: [(annotation: PDFAnnotation, ref: SourceAnnotationRef, primary: Bool)] = []
 
         for ref in plan.pages {
             guard let source = plan.source(of: ref), let content = contents[ref.source] else {
@@ -53,12 +95,23 @@ public enum PlanAssembler {
                     firstCopy[ObjectIdentifier(original)] = page
                 }
                 copies.append((page, original))
-                let indices = SourceAnnotations.takenOver(source: source, content: content, pageIndex: ref.index)
-                if !indices.isEmpty,
+                if let info = SourceAnnotations.info(source: source, content: content, pageIndex: ref.index),
+                   SourceAnnotations.matches(original.annotations, info.entries),
                    let counterparts = SourceAnnotations.counterparts(of: original.annotations, on: page.annotations) {
-                    // Mit dem Popup, das PDFKit der Kopie einer Notiz dazugibt.
-                    let removed = indices.filter { $0 < counterparts.count }.map { counterparts[$0] }
-                    takenOver.append((page, removed + removed.compactMap(\.popup)))
+                    let omitted = Set(info.takenOver.map(\.index)).union(ref.removedSourceAnnotations)
+                    var removed: [PDFAnnotation] = []
+                    for (index, annotation) in counterparts.enumerated() {
+                        // Jeweils mit dem Popup, das PDFKit der Kopie einer Notiz dazugibt.
+                        let popup = annotation.popup.map { [$0] } ?? []
+                        if omitted.contains(index) {
+                            removed += [annotation] + popup
+                        } else if SourceAnnotations.isRemovable(info.entries[index].subtype) {
+                            let item = SourceAnnotationRef(page: ref.id, index: index)
+                            mapped.append((annotation, item, true))
+                            mapped += popup.map { ($0, item, false) }
+                        }
+                    }
+                    if !removed.isEmpty { hidden.append((page, removed)) }
                 }
             case let .image(image, orientation):
                 // Das Bild wird je Quelle nur einmal aufbereitet; jede Verwendung bekommt eine eigene Seite.
@@ -74,15 +127,17 @@ public enum PlanAssembler {
             remapLinks(on: page, original: original, firstCopy: firstCopy)
         }
         // Erst jetzt entfernen und hinzufügen: `remapLinks` erwartet auf der Kopie genau die Anmerkungen des Originals.
-        for (page, annotations) in takenOver {
-            for annotation in annotations { page.removeAnnotation(annotation) }
+        for (page, annotations) in hidden {
+            for annotation in annotations where page.annotations.contains(annotation) {
+                page.removeAnnotation(annotation)
+            }
         }
         for (index, ref) in plan.pages.enumerated() {
             guard let page = document.page(at: index) else { continue }
             for annotation in ref.annotations { page.addAnnotation(PreviewAnnotation(annotation)) }
         }
         document.outlineRoot = outline(for: plan, contents: contents, document: document, firstCopy: firstCopy)
-        return AssembledDocument(document: document, pageIDs: plan.pages.map(\.id))
+        return AssembledDocument(document: document, pageIDs: plan.pages.map(\.id), sourceAnnotations: mapped)
     }
 
     // MARK: Seiten

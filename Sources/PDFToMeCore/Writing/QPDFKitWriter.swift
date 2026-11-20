@@ -110,14 +110,15 @@ public struct QPDFKitWriter: PDFWriting {
 
     // MARK: Anmerkungen
 
-    /// Hängt die eigenen Anmerkungen einer Seite an die zuletzt hinzugefügte Seite und lässt die Fassungen in der
-    /// Quelle weg, die als eigene übernommen wurden (`SourceAnnotations`).
+    /// Hängt die eigenen Anmerkungen einer Seite an die zuletzt hinzugefügte Seite und lässt die Anmerkungen der
+    /// Quelle weg, die als eigene übernommen oder gelöscht wurden (`SourceAnnotations`).
     private static func annotate(_ page: PageRef, plan: DocumentPlan, contents: SourceContents,
                                  composer: OpaquePointer,
                                  fileName: String) throws {
         if let source = plan.source(of: page) {
-            for index in SourceAnnotations.takenOver(source: source, content: contents[page.source],
-                                                      pageIndex: page.index) {
+            let takenOver = SourceAnnotations.takenOver(source: source, content: contents[page.source],
+                                                         pageIndex: page.index)
+            for index in Set(takenOver).union(page.removedSourceAnnotations).sorted() {
                 qk_drop_annotation_of_last_page(composer, Int32(index))
             }
         }

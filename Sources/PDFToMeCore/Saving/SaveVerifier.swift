@@ -22,6 +22,8 @@ public enum VerificationFailure: Error, Equatable, Sendable {
     /// Auf der Seite steht noch eine von PDF to me geschriebene Anmerkung, die nicht mehr im Plan ist (z. B. die
     /// alte Fassung einer übernommenen und dann verschobenen oder gelöschten Anmerkung).
     case staleAnnotations(page: Int, count: Int)
+    /// Gelöschte Anmerkungen aus der Quelle stehen noch auf der Seite.
+    case removedAnnotationsPresent(page: Int, count: Int)
 
     /// Fester Name für das Protokoll, ohne Daten (Formularfeldnamen könnten Inhalt sein).
     var logName: StaticString {
@@ -38,6 +40,7 @@ public enum VerificationFailure: Error, Equatable, Sendable {
         case .formFieldsNotFillable: "formFieldsNotFillable"
         case .annotationsMissing: "annotationsMissing"
         case .staleAnnotations: "staleAnnotations"
+        case .removedAnnotationsPresent: "removedAnnotationsPresent"
         }
     }
 
@@ -77,6 +80,9 @@ public enum VerificationFailure: Error, Equatable, Sendable {
         case let .staleAnnotations(page, count):
             loc("Auf Seite \(page) stehen \(count) Anmerkungen, die geändert oder gelöscht wurden, noch in alter Fassung.",
                 "Page \(page) still has \(count) changed or deleted annotations in their old version.")
+        case let .removedAnnotationsPresent(page, count):
+            loc("Auf Seite \(page) stehen noch \(count) gelöschte Anmerkungen.",
+                "Page \(page) still has \(count) deleted annotations.")
         }
     }
 }
@@ -183,6 +189,13 @@ public enum SaveVerifier {
             let stale = SourceAnnotations.embedded(onFreshlyOpened: page).filter { !planned.contains($0.annotation.id) }
             if !stale.isEmpty {
                 failures.append(.staleAnnotations(page: index + 1, count: stale.count))
+            }
+            // Gelöschte Anmerkungen der Quelle fehlen.
+            if !ref.removedSourceAnnotations.isEmpty, let source = plan.source(of: ref), let cgPage = page.pageRef,
+               let info = SourceAnnotations.info(source: source, content: contents[ref.source], pageIndex: ref.index) {
+                let left = SourceAnnotations.leftovers(of: ref.removedSourceAnnotations, in: info,
+                                                       written: SourceAnnotations.entries(of: cgPage))
+                if left > 0 { failures.append(.removedAnnotationsPresent(page: index + 1, count: left)) }
             }
         }
         for index in 0..<reference.pageCount {

@@ -46,10 +46,13 @@ public struct PageRef: Identifiable, Codable, Hashable, Sendable {
     /// Sie werden mit der Sitzung gesichert, auch Notiz- und Textbox-Texte: Das sind eigene Eingaben, die ein
     /// Absturz nicht kosten soll (PRIVACY.md). Ins Protokoll gelangen sie nie.
     public var annotations: [PageAnnotation]
+    /// Anmerkungen der Quellseite, die entfallen (gelöscht): Positionen in ihrer Liste `/Annots`, aufsteigend.
+    /// Die Quelle bleibt unverändert; Vorschau und gespeicherte Datei lassen sie weg (`SourceAnnotations`).
+    public var removedSourceAnnotations: [Int]
 
     public init(
         id: UUID = UUID(), source: SourceFile.ID, index: Int, rotation: Rotation = .none,
-        recognizesText: Bool = false, annotations: [PageAnnotation] = []
+        recognizesText: Bool = false, annotations: [PageAnnotation] = [], removedSourceAnnotations: [Int] = []
     ) {
         self.id = id
         self.source = source
@@ -57,12 +60,13 @@ public struct PageRef: Identifiable, Codable, Hashable, Sendable {
         self.rotation = rotation
         self.recognizesText = recognizesText
         self.annotations = annotations
+        self.removedSourceAnnotations = removedSourceAnnotations
     }
 }
 
 extension PageRef {
     private enum CodingKeys: String, CodingKey {
-        case id, source, index, rotation, recognizesText, annotations
+        case id, source, index, rotation, recognizesText, annotations, removedSourceAnnotations
     }
 
     // Sitzungsdateien von Version 1.0 kennen `recognizesText` noch nicht, solche von 1.1 keine `annotations`.
@@ -74,7 +78,9 @@ extension PageRef {
             index: try container.decode(Int.self, forKey: .index),
             rotation: try container.decode(Rotation.self, forKey: .rotation),
             recognizesText: try container.decodeIfPresent(Bool.self, forKey: .recognizesText) ?? false,
-            annotations: try container.decodeIfPresent([PageAnnotation].self, forKey: .annotations) ?? [])
+            annotations: try container.decodeIfPresent([PageAnnotation].self, forKey: .annotations) ?? [],
+            removedSourceAnnotations: try container.decodeIfPresent([Int].self, forKey: .removedSourceAnnotations)
+                ?? [])
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -86,5 +92,15 @@ extension PageRef {
         try container.encode(recognizesText, forKey: .recognizesText)
         // Leere Liste weglassen: Sitzungen ohne Anmerkungen bleiben für Version 1.1 lesbar.
         if !annotations.isEmpty { try container.encode(annotations, forKey: .annotations) }
+        if !removedSourceAnnotations.isEmpty {
+            try container.encode(removedSourceAnnotations, forKey: .removedSourceAnnotations)
+        }
+    }
+}
+
+extension PageRef {
+    /// Nicht negativ und streng aufsteigend (also ohne Doppelte).
+    static func isAscending(_ indices: [Int]) -> Bool {
+        indices.allSatisfy { $0 >= 0 } && zip(indices, indices.dropFirst()).allSatisfy { $0 < $1 }
     }
 }

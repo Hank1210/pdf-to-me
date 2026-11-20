@@ -21,6 +21,18 @@ public enum SourceAnnotations {
         var name: String?
         /// Die mitgeschriebene Anmerkung, nur wenn sie gültig ist und noch zum Wörterbuch passt.
         var embedded: PageAnnotation?
+        /// Positionen in `/Annots`: das Popup dieser Anmerkung (`/Popup`), bei einem Popup seine Anmerkung
+        /// (`/Parent`), bei einer Antwort die beantwortete Anmerkung (`/IRT`).
+        var popup: Int?
+        var parent: Int?
+        var inReplyTo: Int?
+    }
+
+    /// Was über die Anmerkungen einer Quellseite bekannt ist.
+    struct PageInfo {
+        var entries: [Entry]
+        /// Die als eigene übernommenen Anmerkungen (leer, wenn die Liste nicht zu PDFKit passt).
+        var takenOver: [TakenOver]
     }
 
     /// Format der mitgeschriebenen Daten.
@@ -33,15 +45,50 @@ public enum SourceAnnotations {
     // MARK: Lesen
 
     /// Alle Einträge von `/Annots` in ihrer Reihenfolge; Einträge, die kein Wörterbuch sind, bleiben leer.
+    ///
+    /// Beziehungen (Popup, Antwort) erkennt zuerst die Identität der Objekte. Liegen sie in Objekt-Streams, liefert
+    /// CoreGraphics für dasselbe Objekt aber verschiedene Wörterbücher; dann zählt der Inhalt (Art, Lage, Text,
+    /// Kennung, Autor, Datum), und nur, wenn genau ein Eintrag passt.
     static func entries(of page: CGPDFPage) -> [Entry] {
         guard let dictionary = page.dictionary else { return [] }
         var annots: CGPDFArrayRef?
         guard CGPDFDictionaryGetArray(dictionary, "Annots", &annots), let annots else { return [] }
-        return (0..<CGPDFArrayGetCount(annots)).map { index in
+        var dictionaries: [CGPDFDictionaryRef?] = []
+        for index in 0..<CGPDFArrayGetCount(annots) {
             var annotation: CGPDFDictionaryRef?
-            guard CGPDFArrayGetDictionary(annots, index, &annotation), let annotation else { return Entry() }
-            return entry(annotation)
+            dictionaries.append(CGPDFArrayGetDictionary(annots, index, &annotation) ? annotation : nil)
         }
+        var positions: [CGPDFDictionaryRef: Int] = [:]
+        var byContent: [String: [Int]] = [:]
+        for (index, annotation) in dictionaries.enumerated() {
+            guard let annotation else { continue }
+            if positions[annotation] == nil { positions[annotation] = index }
+            byContent[identity(annotation), default: []].append(index)
+        }
+        func position(_ annotation: CGPDFDictionaryRef, _ key: String) -> Int? {
+            var target: CGPDFDictionaryRef?
+            guard CGPDFDictionaryGetDictionary(annotation, key, &target), let target else { return nil }
+            if let index = positions[target] { return index }
+            guard let candidates = byContent[identity(target)], candidates.count == 1 else { return nil }
+            return candidates[0]
+        }
+        return dictionaries.map { annotation in
+            guard let annotation else { return Entry() }
+            var entry = entry(annotation)
+            entry.popup = position(annotation, "Popup")
+            entry.parent = position(annotation, "Parent")
+            entry.inReplyTo = position(annotation, "IRT")
+            return entry
+        }
+    }
+
+    /// Inhalt, an dem eine Anmerkung wiedererkannt wird, wenn die Objekt-Identität nicht greift.
+    private static func identity(_ annotation: CGPDFDictionaryRef) -> String {
+        var subtype: UnsafePointer<CChar>?
+        let name = CGPDFDictionaryGetName(annotation, "Subtype", &subtype) ? subtype.map { String(cString: $0) } : nil
+        let rect = numbers(annotation, "Rect")?.map { String(format: "%.2f", $0) }.joined(separator: " ")
+        return ([name, rect] + ["Contents", "NM", "T", "M", "CreationDate"].map { text(annotation, $0) })
+            .map { $0 ?? "" }.joined(separator: "|")
     }
 
     private static func entry(_ annotation: CGPDFDictionaryRef) -> Entry {
@@ -98,43 +145,51 @@ public enum SourceAnnotations {
     /// Eine übernommene Anmerkung: Position in `/Annots` der Quellseite und ihre Daten.
     public typealias TakenOver = (index: Int, annotation: PageAnnotation)
 
-    /// Die von PDF to me geschriebenen Anmerkungen einer Seite, die als eigene übernommen werden. `cgPage` muss die
-    /// Seite unverändert aus der Datei zeigen. Leer, wenn die Liste nicht zur Anzeige in PDFKit passt.
-    static func embedded(on page: PDFPage, reading cgPage: CGPDFPage) -> [TakenOver] {
-        let entries = entries(of: cgPage)
+    /// Die von PDF to me geschriebenen Anmerkungen einer Seite, die als eigene übernommen werden. Leer, wenn die
+    /// Liste nicht zur Anzeige in PDFKit passt.
+    static func embedded(_ entries: [Entry], on page: PDFPage) -> [TakenOver] {
         let found = entries.enumerated().compactMap { index, entry in
             entry.embedded.map { (index: index, annotation: $0) }
         }
-        guard !found.isEmpty else { return [] }
-        let kit = page.annotations
-        guard kit.count == entries.count, zip(kit, entries).allSatisfy({ $0.type == $1.subtype }) else { return [] }
+        guard !found.isEmpty, matches(page.annotations, entries) else { return [] }
         return found
     }
 
-    /// Wie `embedded(on:reading:)` für eine frisch aus einer Datei geöffnete Seite (Prüfung nach dem Speichern).
-    static func embedded(onFreshlyOpened page: PDFPage) -> [TakenOver] {
-        page.pageRef.map { embedded(on: page, reading: $0) } ?? []
+    /// Ob die Anmerkungen einer Seite in PDFKit denen in `/Annots` entsprechen (Anzahl und Art).
+    static func matches(_ kit: [PDFAnnotation], _ entries: [Entry]) -> Bool {
+        kit.count == entries.count && zip(kit, entries).allSatisfy { $0.type == $1.subtype }
     }
 
-    /// Die übernommenen Anmerkungen einer Seite einer Quelle.
+    /// Für eine frisch aus einer Datei geöffnete Seite (Prüfung nach dem Speichern).
+    static func embedded(onFreshlyOpened page: PDFPage) -> [TakenOver] {
+        page.pageRef.map { embedded(entries(of: $0), on: page) } ?? []
+    }
+
+    /// Was über die Anmerkungen einer Seite einer Quelle bekannt ist; `nil`, wenn die Seite keine hat.
     ///
     /// Gelesen wird aus den beim Öffnen gelesenen Bytes, nicht über `PDFPage.pageRef`: Was die Vorschau einer
     /// Seitenkopie hinzufügt, erscheint in PDFKit auch im CoreGraphics-Seitenobjekt des Originals. Das Ergebnis
     /// hängt nur von den Bytes ab und wird je Datei (`sha256`) gemerkt.
-    public static func embedded(source: SourceFile, content: LoadedSource.Content?, pageIndex: Int) -> [TakenOver] {
-        guard case let .pdf(document, data) = content else { return [] }
-        if let known = cache.result(source.sha256) { return known[pageIndex] ?? [] }
-        var result: [Int: [TakenOver]] = [:]
+    static func info(source: SourceFile, content: LoadedSource.Content?, pageIndex: Int) -> PageInfo? {
+        guard case let .pdf(document, data) = content else { return nil }
+        if let known = cache.result(source.sha256) { return known[pageIndex] }
+        var result: [Int: PageInfo] = [:]
         if let provider = CGDataProvider(data: data as CFData), let file = CGPDFDocument(provider),
            !file.isEncrypted || file.isUnlocked || file.unlockWithPassword(source.password ?? "") {
             for index in 0..<min(file.numberOfPages, document.pageCount) {
                 guard let cgPage = file.page(at: index + 1), let page = document.page(at: index) else { continue }
-                let found = embedded(on: page, reading: cgPage)
-                if !found.isEmpty { result[index] = found }
+                let entries = entries(of: cgPage)
+                guard !entries.isEmpty else { continue }
+                result[index] = PageInfo(entries: entries, takenOver: embedded(entries, on: page))
             }
         }
         cache.store(result, for: source.sha256)
-        return result[pageIndex] ?? []
+        return result[pageIndex]
+    }
+
+    /// Die übernommenen Anmerkungen einer Seite einer Quelle.
+    public static func embedded(source: SourceFile, content: LoadedSource.Content?, pageIndex: Int) -> [TakenOver] {
+        info(source: source, content: content, pageIndex: pageIndex)?.takenOver ?? []
     }
 
     /// Die Positionen in `/Annots`, deren Anmerkung als eigene übernommen wird. Diese Fassung zeigen weder die
@@ -154,16 +209,78 @@ public enum SourceAnnotations {
         }
     }
 
-    /// Ergebnisse je Datei. Klein (nur Seiten mit übernommenen Anmerkungen), deshalb ohne Obergrenze.
+    // MARK: Löschen
+
+    /// Ob sich eine Anmerkung dieser Art löschen lässt. Links und Formularfelder sind keine Kommentare.
+    static func isRemovable(_ subtype: String?) -> Bool {
+        guard let subtype else { return false }
+        return subtype != "Link" && subtype != "Widget"
+    }
+
+    /// Was beim Löschen der Anmerkung an Position `index` alles entfällt: sie selbst, ihr Popup und alle Antworten
+    /// darauf (mit deren Popups), sonst blieben verwaiste Antworten stehen. Ein Popup steht für seine Anmerkung.
+    /// Übernommene eigene Anmerkungen gehören nicht dazu; sie stehen im Plan. Leer, wenn nichts zu löschen ist.
+    static func removal(of index: Int, in info: PageInfo) -> [Int] {
+        let entries = info.entries
+        guard entries.indices.contains(index) else { return [] }
+        var start = index
+        if entries[index].subtype == "Popup", let parent = entries[index].parent { start = parent }
+        guard isRemovable(entries[start].subtype) else { return [] }
+        let own = Set(info.takenOver.map(\.index))
+        var result = Set<Int>()
+        var queue = [start]
+        while let current = queue.popLast() {
+            guard !own.contains(current), result.insert(current).inserted else { continue }
+            if let popup = entries[current].popup { result.insert(popup) }
+            for (other, entry) in entries.enumerated() where entry.inReplyTo == current { queue.append(other) }
+        }
+        for (other, entry) in entries.enumerated() where entry.subtype == "Popup" {
+            if let parent = entry.parent, result.contains(parent) { result.insert(other) }
+        }
+        return result.sorted()
+    }
+
+    /// Wie `removal(of:in:)` für eine Seite einer Quelle.
+    public static func removal(of index: Int, source: SourceFile, content: LoadedSource.Content?,
+                               pageIndex: Int) -> [Int] {
+        info(source: source, content: content, pageIndex: pageIndex).map { removal(of: index, in: $0) } ?? []
+    }
+
+    /// Wie viele der gelöschten Anmerkungen einer Quellseite in der geschriebenen Seite noch stehen. Verglichen wird
+    /// nach Art, Lage und Text; gleich aussehende, die bleiben sollen, werden abgezogen.
+    static func leftovers(of removed: [Int], in info: PageInfo, written: [Entry]) -> Int {
+        func key(_ entry: Entry) -> String {
+            let rect = entry.rect.map { r in
+                [r.minX, r.minY, r.maxX, r.maxY].map { String(format: "%.1f", $0) }.joined(separator: " ")
+            }
+            return [entry.subtype ?? "", rect ?? "", entry.contents ?? ""].joined(separator: "|")
+        }
+        let removedSet = Set(removed)
+        let omitted = removedSet.union(info.takenOver.map(\.index))
+        var gone: [String: Int] = [:], kept: [String: Int] = [:], present: [String: Int] = [:]
+        for (index, entry) in info.entries.enumerated() {
+            if removedSet.contains(index) {
+                gone[key(entry), default: 0] += 1
+            } else if !omitted.contains(index) {
+                kept[key(entry), default: 0] += 1
+            }
+        }
+        for entry in written { present[key(entry), default: 0] += 1 }
+        return gone.reduce(0) { total, item in
+            total + min(item.value, max(0, (present[item.key] ?? 0) - (kept[item.key] ?? 0)))
+        }
+    }
+
+    /// Ergebnisse je Datei. Klein (nur Seiten mit Anmerkungen, je Anmerkung wenige Angaben), ohne Obergrenze.
     private final class Cache: @unchecked Sendable {
         private let lock = NSLock()
-        private var results: [String: [Int: [TakenOver]]] = [:]
+        private var results: [String: [Int: PageInfo]] = [:]
 
-        func result(_ key: String) -> [Int: [TakenOver]]? {
+        func result(_ key: String) -> [Int: PageInfo]? {
             lock.withLock { results[key] }
         }
 
-        func store(_ result: [Int: [TakenOver]], for key: String) {
+        func store(_ result: [Int: PageInfo], for key: String) {
             lock.withLock { results[key] = result }
         }
     }

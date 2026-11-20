@@ -28,6 +28,8 @@ public indirect enum PlanOperation: Codable, Hashable, Sendable {
     case changeAnnotation(page: PageRef.ID, old: PageAnnotation, new: PageAnnotation)
     /// Mehrere Operationen als ein Schritt, z. B. eine Markierung über mehrere Seiten.
     case group([PlanOperation])
+    /// Anmerkungen der Quellseite löschen (Positionen in `/Annots`, aufsteigend, noch nicht gelöscht).
+    case removeSourceAnnotations(page: PageRef.ID, indices: [Int])
 
     // MARK: Anwenden und Umkehren
 
@@ -87,6 +89,14 @@ public indirect enum PlanOperation: Codable, Hashable, Sendable {
 
         case let .group(operations):
             for operation in operations { try operation.apply(sources: &sources, pages: &pages) }
+
+        case let .removeSourceAnnotations(page, indices):
+            try Self.withPage(page, in: &pages) { ref in
+                guard Set(ref.removedSourceAnnotations).isDisjoint(with: indices) else {
+                    throw DocumentPlanError.historyMismatch
+                }
+                ref.removedSourceAnnotations = (ref.removedSourceAnnotations + indices).sorted()
+            }
         }
     }
 
@@ -147,6 +157,14 @@ public indirect enum PlanOperation: Codable, Hashable, Sendable {
 
         case let .group(operations):
             for operation in operations.reversed() { try operation.revert(sources: &sources, pages: &pages) }
+
+        case let .removeSourceAnnotations(page, indices):
+            try Self.withPage(page, in: &pages) { ref in
+                guard Set(indices).isSubset(of: ref.removedSourceAnnotations) else {
+                    throw DocumentPlanError.historyMismatch
+                }
+                ref.removedSourceAnnotations.removeAll(where: indices.contains)
+            }
         }
     }
 
@@ -175,6 +193,9 @@ public indirect enum PlanOperation: Codable, Hashable, Sendable {
             return   // eine Gruppe prüft jede ihrer Operationen beim Anwenden
         case let .changeAnnotation(_, old, new):
             guard old.id == new.id else { throw DocumentPlanError.historyMismatch }
+            return
+        case let .removeSourceAnnotations(_, indices):
+            guard !indices.isEmpty, PageRef.isAscending(indices) else { throw DocumentPlanError.historyMismatch }
             return
         case let .remove(pages, from):
             (count, positions) = (pages.count, from)

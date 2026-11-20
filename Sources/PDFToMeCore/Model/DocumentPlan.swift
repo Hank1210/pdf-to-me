@@ -196,6 +196,16 @@ public struct DocumentPlan: Identifiable, Hashable, Sendable {
         try perform(.changeAnnotation(page: page.id, old: old, new: new))
     }
 
+    /// Löscht Anmerkungen der Quellseite (Positionen in `/Annots`, z. B. aus `SourceAnnotations.removal`). Schon
+    /// gelöschte werden übergangen; bleibt nichts, entsteht keine Operation.
+    public mutating func removeSourceAnnotations(_ indices: [Int], on page: PageRef.ID) throws {
+        guard let ref = self.page(withID: page) else { throw DocumentPlanError.unknownPage(page) }
+        guard indices.allSatisfy({ $0 >= 0 }) else { throw DocumentPlanError.invalidAnnotation }
+        let new = Set(indices).subtracting(ref.removedSourceAnnotations).sorted()
+        guard !new.isEmpty else { return }
+        try perform(.removeSourceAnnotations(page: page, indices: new))
+    }
+
     // MARK: Undo und Redo
 
     public var canUndo: Bool { !undoStack.isEmpty }
@@ -233,7 +243,7 @@ public struct DocumentPlan: Identifiable, Hashable, Sendable {
         guard !positions.isEmpty else { throw DocumentPlanError.emptySelection }
         let newPages = positions.map { pages[$0] }.map {
             PageRef(source: $0.source, index: $0.index, rotation: $0.rotation, recognizesText: $0.recognizesText,
-                    annotations: $0.annotations)
+                    annotations: $0.annotations, removedSourceAnnotations: $0.removedSourceAnnotations)
         }
         let usedSources = Set(newPages.map(\.source))
         return try DocumentPlan(sources: sources.filter { usedSources.contains($0.id) }, pages: newPages)
@@ -296,6 +306,7 @@ public struct DocumentPlan: Identifiable, Hashable, Sendable {
                     throw DocumentPlanError.duplicateAnnotation(annotation.id)
                 }
             }
+            guard PageRef.isAscending(page.removedSourceAnnotations) else { throw DocumentPlanError.invalidAnnotation }
             guard pageIDs.insert(page.id).inserted else {
                 throw DocumentPlanError.duplicatePage(page.id)
             }

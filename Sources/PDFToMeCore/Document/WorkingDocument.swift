@@ -105,6 +105,20 @@ public final class WorkingDocument {
         TextRecognitionRun.pendingJobs(plan: plan, contents: contents, cache: recognitionCache)
     }
 
+    // MARK: Anmerkungen der Quellen
+
+    /// Löscht eine Anmerkung aus einer Quelldatei samt Popup und Antworten, als ein Undo-Schritt. Gibt `false`
+    /// zurück, wenn es nichts zu löschen gibt (z. B. ein Link).
+    @discardableResult
+    public func removeSourceAnnotation(_ ref: SourceAnnotationRef) throws -> Bool {
+        guard let page = plan.page(withID: ref.page), let source = plan.source(of: page) else { return false }
+        let indices = SourceAnnotations.removal(of: ref.index, source: source, content: contents[page.source],
+                                                pageIndex: page.index)
+        guard !indices.isEmpty else { return false }
+        try change { try $0.removeSourceAnnotations(indices, on: ref.page) }
+        return true
+    }
+
     public func undo() throws { try change { try $0.undo() } }
     public func redo() throws { try change { try $0.redo() } }
 
