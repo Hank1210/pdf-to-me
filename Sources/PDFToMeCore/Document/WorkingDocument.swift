@@ -20,7 +20,7 @@ public final class WorkingDocument {
     public convenience init(opening url: URL, password: String? = nil, sessionStore: SessionStore?) throws {
         let loaded = try SourceLoader.load(url, password: password)
         try self.init(
-            plan: DocumentPlan(source: loaded.source), contents: [loaded.source.id: loaded.content],
+            plan: DocumentPlan(sources: [loaded.source], pages: SourceAnnotations.pages(of: loaded)), contents: [loaded.source.id: loaded.content],
             sessionStore: sessionStore)
     }
 
@@ -61,9 +61,7 @@ public final class WorkingDocument {
     /// Fügt geladene Dateien mit allen Seiten an `position` ein, als ein einziger Undo-Schritt.
     public func insertFiles(_ loaded: [LoadedSource], at position: Int) throws {
         guard !loaded.isEmpty else { return }
-        let pages = loaded.flatMap { file in
-            (0..<file.source.pageCount).map { PageRef(source: file.source.id, index: $0) }
-        }
+        let pages = loaded.flatMap(SourceAnnotations.pages(of:))
         try add(loaded) { try $0.insert(pages, at: position, addingSources: loaded.map(\.source)) }
     }
 

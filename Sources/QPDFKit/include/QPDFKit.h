@@ -60,6 +60,9 @@ QKStatus qk_add_annotation(QKComposer *composer, const char *dictionary, const v
 /// Vorhandene Anmerkungen der Seite bleiben; die neuen kommen danach (liegen also oben).
 void qk_annotate_last_page(QKComposer *composer, int annotation);
 
+/// Lässt auf der zuletzt hinzugefügten Seite die Anmerkung an Position `index` von `/Annots` der Quellseite weg.
+void qk_drop_annotation_of_last_page(QKComposer *composer, int index);
+
 /// Eckdaten eines Bildes (Image-XObject) für die Entscheidung, ob es verkleinert wird.
 typedef struct {
     int width;

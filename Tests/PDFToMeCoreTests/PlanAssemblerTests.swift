@@ -139,6 +139,29 @@ final class PlanAssemblerTests: XCTestCase {
         XCTAssertEqual(sourceTarget.map(source.index(for:)), 2)
     }
 
+    /// Eine von PDF to me geschriebene Notiz: PDFKit gibt der Kopie der Seite ein Popup dazu, das Original hat keines.
+    /// Der interne Link daneben zeigt trotzdem ins neue Dokument.
+    func testInternalLinkNextToSavedNote() throws {
+        let linked = try SourceLoader.load(corpus.linkedPDF())
+        var annotated = try DocumentPlan(source: linked.source)
+        try annotated.addAnnotation(PageAnnotation(kind: .note(at: PagePoint(x: 400, y: 800), text: "Hinweis"),
+                                                   color: .yellow), to: annotated.pages[0].id)
+        let url = corpus.url("Annotated.pdf")
+        try QPDFKitWriter().compose(annotated, contents: [linked.source.id: linked.content], to: url,
+                                    options: WriteOptions())
+        let source = try add(url)
+        let original = try XCTUnwrap(sourceDocument(source).page(at: 0))
+        XCTAssertNotEqual(original.annotations.count, (original.copy() as? PDFPage)?.annotations.count,
+                          "Vorbedingung: Die Kopie hat ein zusätzliches Popup")
+
+        try plan.move([plan.pages[2].id], to: 0)
+        let document = try assemble().document
+        let link = try XCTUnwrap(document.page(at: 1)?.annotations.first { $0.type == "Link" })
+        let target = try XCTUnwrap((link.action as? PDFActionGoTo)?.destination.page)
+        XCTAssertTrue(target.document === document)
+        XCTAssertEqual(document.index(for: target), 0)
+    }
+
     /// PDFKit teilt zwischen kopierten Seiten intern Daten mit dem Original. Die geladenen Quellen werden für jede
     /// Vorschau wiederverwendet; deshalb muss wiederholtes Zusammensetzen dasselbe Ergebnis liefern und die Quelle
     /// unverändert lassen.

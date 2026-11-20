@@ -70,7 +70,7 @@ final class AnnotationWriterTests: XCTestCase {
         return names
     }
 
-    private static func everyKind() -> [PageAnnotation] {
+    static func everyKind() -> [PageAnnotation] {
         [
             PageAnnotation(kind: .markup(.highlight, lines: [PageRect(x: 72, y: 700, width: 200, height: 14)]),
                            color: .yellow),

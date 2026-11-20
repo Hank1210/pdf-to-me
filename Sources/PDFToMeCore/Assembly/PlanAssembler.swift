@@ -34,6 +34,8 @@ public enum PlanAssembler {
         // Quellseite (als Objekt) → erstes Vorkommen im neuen Dokument.
         var firstCopy: [ObjectIdentifier: PDFPage] = [:]
         var copies: [(copy: PDFPage, original: PDFPage)] = []
+        // Von PDF to me geschriebene Anmerkungen der Quellen, die als eigene im Plan stehen: Die Kopie zeigt sie nicht.
+        var takenOver: [(page: PDFPage, annotations: [PDFAnnotation])] = []
 
         for ref in plan.pages {
             guard let source = plan.source(of: ref), let content = contents[ref.source] else {
@@ -51,6 +53,13 @@ public enum PlanAssembler {
                     firstCopy[ObjectIdentifier(original)] = page
                 }
                 copies.append((page, original))
+                let indices = SourceAnnotations.takenOver(source: source, content: content, pageIndex: ref.index)
+                if !indices.isEmpty,
+                   let counterparts = SourceAnnotations.counterparts(of: original.annotations, on: page.annotations) {
+                    // Mit dem Popup, das PDFKit der Kopie einer Notiz dazugibt.
+                    let removed = indices.filter { $0 < counterparts.count }.map { counterparts[$0] }
+                    takenOver.append((page, removed + removed.compactMap(\.popup)))
+                }
             case let .image(image, orientation):
                 // Das Bild wird je Quelle nur einmal aufbereitet; jede Verwendung bekommt eine eigene Seite.
                 let template = try imagePages[ref.source] ?? ImagePage.makePage(image, orientation: orientation)
@@ -64,7 +73,10 @@ public enum PlanAssembler {
         for (page, original) in copies {
             remapLinks(on: page, original: original, firstCopy: firstCopy)
         }
-        // Eigene Anmerkungen erst jetzt: `remapLinks` erwartet auf der Kopie genau die Anmerkungen des Originals.
+        // Erst jetzt entfernen und hinzufügen: `remapLinks` erwartet auf der Kopie genau die Anmerkungen des Originals.
+        for (page, annotations) in takenOver {
+            for annotation in annotations { page.removeAnnotation(annotation) }
+        }
         for (index, ref) in plan.pages.enumerated() {
             guard let page = document.page(at: index) else { continue }
             for annotation in ref.annotations { page.addAnnotation(PreviewAnnotation(annotation)) }
@@ -91,9 +103,9 @@ public enum PlanAssembler {
     /// Link entfernt und durch einen neuen ersetzt. Externe Links und andere Anmerkungen bleiben unberührt.
     private static func remapLinks(on page: PDFPage, original: PDFPage, firstCopy: [ObjectIdentifier: PDFPage]) {
         let originals = original.annotations
-        let copied = page.annotations
-        // Die Kopie hat dieselben Anmerkungen in derselben Reihenfolge. Sonst lieber nichts anfassen.
-        guard originals.count == copied.count else { return }
+        // Die Kopie hat dieselben Anmerkungen in derselben Reihenfolge (plus Popups zu Notizen). Sonst lieber nichts
+        // anfassen.
+        guard let copied = SourceAnnotations.counterparts(of: originals, on: page.annotations) else { return }
         for (source, copy) in zip(originals, copied) {
             let destination = (source.action as? PDFActionGoTo)?.destination ?? source.destination
             guard let destination, let target = destination.page, target.document === original.document else {

@@ -16,6 +16,11 @@ public enum AnnotationPDF {
     /// Größe des Notizsymbols in Punkt (siehe `PageAnnotation.bounds`).
     static let noteIconSize: CGFloat = 20
 
+    /// App-eigener Schlüssel mit den genauen Daten der Anmerkung (UTF-8-JSON, `SourceAnnotations.Embedded`).
+    /// Damit wird sie beim erneuten Öffnen wieder eine eigene, bearbeitbare Anmerkung. Er enthält nichts, was
+    /// nicht ohnehin in der Anmerkung steht.
+    static let dataKey = "PDFToMe_Data"
+
     struct Entry {
         /// Wörterbuch in PDF-Schreibweise, ohne `/AP` und `/P` (die setzt die Brücke).
         let dictionary: String
@@ -24,10 +29,15 @@ public enum AnnotationPDF {
     }
 
     static func entry(for annotation: PageAnnotation) throws -> Entry {
-        let rect = annotation.bounds.integral.insetBy(dx: -1, dy: -1)
+        let rect = Self.rect(for: annotation)
         guard !rect.isNull, rect.width > 0, rect.height > 0 else { throw AnnotationPDFError.emptyAppearance }
         return Entry(dictionary: dictionary(for: annotation, rect: rect),
                      appearance: try appearance(for: annotation, rect: rect))
+    }
+
+    /// `/Rect` der geschriebenen Anmerkung: ihre Fläche, auf ganze Punkt gerundet, mit einem Punkt Rand.
+    static func rect(for annotation: PageAnnotation) -> CGRect {
+        annotation.bounds.integral.insetBy(dx: -1, dy: -1)
     }
 
     // MARK: Wörterbuch
@@ -42,6 +52,13 @@ public enum AnnotationPDF {
             "/F 4",   // drucken
             "/NM \(text(annotation.id.uuidString))",
         ]
+        let embedded = SourceAnnotations.Embedded(version: SourceAnnotations.Embedded.currentVersion,
+                                                  annotation: annotation)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        if let json = try? encoder.encode(embedded) {
+            entries.append("/\(dataKey) <\(json.map { String(format: "%02X", $0) }.joined())>")
+        }
         let border = "/BS << /W \(number(annotation.lineWidth)) /S /S >>"
         switch annotation.kind {
         case let .markup(style, lines):

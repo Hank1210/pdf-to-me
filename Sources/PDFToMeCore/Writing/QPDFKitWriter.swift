@@ -67,7 +67,7 @@ public struct QPDFKitWriter: PDFWriting {
                 guard let index = indices[page.source], let source = plan.source(of: page) else { continue }
                 guard page.recognizesText else {
                     qk_add_page(composer, index, Int32(page.index), Int32(page.rotation.degrees))
-                    try Self.annotate(page, composer: composer, fileName: fileName)
+                    try Self.annotate(page, plan: plan, contents: contents, composer: composer, fileName: fileName)
                     continue
                 }
                 let key = TextRecognitionCache.Key(source: source, page: page)
@@ -91,7 +91,7 @@ public struct QPDFKitWriter: PDFWriting {
                     overlays[key] = overlay
                 }
                 qk_add_page_with_overlay(composer, index, Int32(page.index), Int32(page.rotation.degrees), overlays[key]!)
-                try Self.annotate(page, composer: composer, fileName: fileName)
+                try Self.annotate(page, plan: plan, contents: contents, composer: composer, fileName: fileName)
             }
 
             if options.reduceImages {
@@ -110,8 +110,17 @@ public struct QPDFKitWriter: PDFWriting {
 
     // MARK: Anmerkungen
 
-    /// Hängt die eigenen Anmerkungen einer Seite an die zuletzt hinzugefügte Seite.
-    private static func annotate(_ page: PageRef, composer: OpaquePointer, fileName: String) throws {
+    /// Hängt die eigenen Anmerkungen einer Seite an die zuletzt hinzugefügte Seite und lässt die Fassungen in der
+    /// Quelle weg, die als eigene übernommen wurden (`SourceAnnotations`).
+    private static func annotate(_ page: PageRef, plan: DocumentPlan, contents: SourceContents,
+                                 composer: OpaquePointer,
+                                 fileName: String) throws {
+        if let source = plan.source(of: page) {
+            for index in SourceAnnotations.takenOver(source: source, content: contents[page.source],
+                                                      pageIndex: page.index) {
+                qk_drop_annotation_of_last_page(composer, Int32(index))
+            }
+        }
         for annotation in page.annotations {
             let entry: AnnotationPDF.Entry
             do {

@@ -43,6 +43,7 @@ struct PageSpec {
     int rotation;
     int overlay = -1;   // Index in QKComposer::overlays, -1 = keine
     std::vector<int> annotations;   // Indizes in QKComposer::annotations
+    std::vector<int> drop;          // Positionen in /Annots der Quellseite, die nicht übernommen werden
 };
 
 struct Overlay {
@@ -340,6 +341,10 @@ void qk_annotate_last_page(QKComposer *composer, int annotation) {
     if (!composer->pages.empty()) composer->pages.back().annotations.push_back(annotation);
 }
 
+void qk_drop_annotation_of_last_page(QKComposer *composer, int index) {
+    if (!composer->pages.empty()) composer->pages.back().drop.push_back(index);
+}
+
 void qk_set_image_reducer(QKComposer *composer, QKImageTarget target, QKImageEncode encode, void *context) {
     composer->imageTarget = target;
     composer->imageEncode = encode;
@@ -417,6 +422,24 @@ QKStatus qk_write(QKComposer *composer, const char *path, const char *password, 
                 // qpdf um).
                 outForms.fixCopiedAnnotations(copy, original, *source.forms);
                 if (source.forms->getNeedAppearances()) needAppearances = true;
+            }
+            // Anmerkungen der Quelle weglassen, die als eigene neu geschrieben werden. Erst hier: fixCopiedAnnotations
+            // legt /Annots der Kopie neu an, in der Reihenfolge der Quelle. Passt die Anzahl nicht, lieber nicht
+            // schreiben als eine Anmerkung doppelt oder eine falsche weglassen.
+            if (!spec.drop.empty()) {
+                auto annotations = copy.getKey("/Annots");
+                auto sourceAnnotations = original.getKey("/Annots");
+                if (!annotations.isArray() || !sourceAnnotations.isArray() ||
+                    annotations.getArrayNItems() != sourceAnnotations.getArrayNItems()) {
+                    throw std::runtime_error("annotations of a source page do not match");
+                }
+                std::set<int> drop(spec.drop.begin(), spec.drop.end());
+                std::vector<QPDFObjectHandle> keep;
+                int position = 0;
+                for (auto &item : annotations.aitems()) {
+                    if (drop.count(position++) == 0) keep.push_back(item);
+                }
+                copy.replaceKey("/Annots", QPDFObjectHandle::newArray(keep));
             }
             // Erst überlagern, dann drehen: Die Überlagerung passt zur Seite, wie die Quelle sie anzeigt, und dreht
             // sich danach mit ihr.

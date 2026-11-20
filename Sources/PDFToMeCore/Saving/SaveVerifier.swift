@@ -19,6 +19,9 @@ public enum VerificationFailure: Error, Equatable, Sendable {
     case formFieldsNotFillable(missing: [String])
     /// Eigene Anmerkungen fehlen auf der Seite oder ihr Text weicht ab.
     case annotationsMissing(page: Int, expected: Int, actual: Int)
+    /// Auf der Seite steht noch eine von PDF to me geschriebene Anmerkung, die nicht mehr im Plan ist (z. B. die
+    /// alte Fassung einer übernommenen und dann verschobenen oder gelöschten Anmerkung).
+    case staleAnnotations(page: Int, count: Int)
 
     /// Fester Name für das Protokoll, ohne Daten (Formularfeldnamen könnten Inhalt sein).
     var logName: StaticString {
@@ -34,6 +37,7 @@ public enum VerificationFailure: Error, Equatable, Sendable {
         case .outlineMissing: "outlineMissing"
         case .formFieldsNotFillable: "formFieldsNotFillable"
         case .annotationsMissing: "annotationsMissing"
+        case .staleAnnotations: "staleAnnotations"
         }
     }
 
@@ -70,6 +74,9 @@ public enum VerificationFailure: Error, Equatable, Sendable {
         case let .annotationsMissing(page, expected, actual):
             loc("Auf Seite \(page) fehlen Anmerkungen (\(actual) statt \(expected) vollständig).",
                 "Annotations are missing on page \(page) (\(actual) instead of \(expected) complete).")
+        case let .staleAnnotations(page, count):
+            loc("Auf Seite \(page) stehen \(count) Anmerkungen, die geändert oder gelöscht wurden, noch in alter Fassung.",
+                "Page \(page) still has \(count) changed or deleted annotations in their old version.")
         }
     }
 }
@@ -166,6 +173,16 @@ public enum SaveVerifier {
             }.count
             if complete < ref.annotations.count {
                 failures.append(.annotationsMissing(page: index + 1, expected: ref.annotations.count, actual: complete))
+            }
+        }
+        // Keine alte Fassung übernommener Anmerkungen: Jede Anmerkung, die beim erneuten Öffnen übernommen würde,
+        // gehört zum Plan. In einem anderen Programm geänderte bleiben fremd und dürfen bleiben.
+        for (index, ref) in plan.pages.enumerated() {
+            guard let page = written.page(at: index) else { continue }
+            let planned = Set(ref.annotations.map(\.id))
+            let stale = SourceAnnotations.embedded(onFreshlyOpened: page).filter { !planned.contains($0.annotation.id) }
+            if !stale.isEmpty {
+                failures.append(.staleAnnotations(page: index + 1, count: stale.count))
             }
         }
         for index in 0..<reference.pageCount {
