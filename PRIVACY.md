@@ -23,6 +23,16 @@ Text recognition runs on your Mac with Apple's Vision framework; nothing is sent
 kept in memory only while the document is open and is written only into the new file when you save. It is not
 stored in the crash recovery data or in the log. After a crash, the marked pages are recognized again.
 
+## Annotations
+
+The text of notes and text boxes is part of your changes. While a document has unsaved changes, it is stored in the
+crash recovery data so that it is not lost after a crash. This also applies to annotations that PDF to me wrote into
+a file earlier and that you open again. The text is never written to the log.
+
+When you save, annotations become part of the new file. Anyone who receives the file can read them, including the
+text of notes. PDF to me also stores the details of its own annotations in the file, so that you can edit them again
+later.
+
 ## Passwords
 
 Passwords for protected PDFs are kept in memory only while the document is open. They are never written to disk, not
@@ -32,7 +42,7 @@ in the crash recovery data, the log or the macOS Keychain.
 
 | What | Where | Contents |
 | --- | --- | --- |
-| Crash recovery | `~/Library/Application Support/PDF to me/Sessions/` | One file per document with unsaved changes: references to the source files (file name, a macOS bookmark, a checksum and the page count) and the list of your changes. No document content and no passwords. Readable only by your user account. Deleted when you save or close the document. |
+| Crash recovery | `~/Library/Application Support/PDF to me/Sessions/` | One file per document with unsaved changes: references to the source files (file name, a macOS bookmark, a checksum and the page count) and the list of your changes, including your annotations and the text of your notes and text boxes. No pages or other content of the source files and no passwords. Readable only by your user account. Deleted when you save or close the document. |
 | Diagnostic log | `~/Library/Logs/PDF-to-me/pdf-to-me.log` | What the app does and which errors occur, with technical IDs, page counts and timings. No document content, no file names and no passwords. At most about 4 MB, older entries are deleted automatically. Readable only by your user account. |
 | Recent documents and open windows | managed by macOS | macOS keeps the list in "Open Recent" and in the start window, and reopens documents that were open when you quit the app, as for any document-based app. |
 
