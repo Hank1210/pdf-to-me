@@ -25,6 +25,9 @@ public enum VerificationFailure: Error, Equatable, Sendable {
     /// Gelöschte Anmerkungen aus der Quelle stehen noch auf der Seite.
     case removedAnnotationsPresent(page: Int, count: Int)
 
+    /// Antworten auf eine bearbeitete Anmerkung zeigen nicht mehr auf sie.
+    case repliesDetached(page: Int, count: Int)
+
     /// Fester Name für das Protokoll, ohne Daten (Formularfeldnamen könnten Inhalt sein).
     var logName: StaticString {
         switch self {
@@ -41,6 +44,7 @@ public enum VerificationFailure: Error, Equatable, Sendable {
         case .annotationsMissing: "annotationsMissing"
         case .staleAnnotations: "staleAnnotations"
         case .removedAnnotationsPresent: "removedAnnotationsPresent"
+        case .repliesDetached: "repliesDetached"
         }
     }
 
@@ -83,6 +87,9 @@ public enum VerificationFailure: Error, Equatable, Sendable {
         case let .removedAnnotationsPresent(page, count):
             loc("Auf Seite \(page) stehen noch \(count) gelöschte Anmerkungen.",
                 "Page \(page) still has \(count) deleted annotations.")
+        case let .repliesDetached(page, count):
+            loc("Auf Seite \(page) sind \(count) Antworten nicht mehr mit ihrem Kommentar verbunden.",
+                "On page \(page), \(count) replies are no longer linked to their comment.")
         }
     }
 }
@@ -167,15 +174,13 @@ public enum SaveVerifier {
                 failures.append(.recognizedTextMissing(page: index + 1))
             }
         }
-        // Eigene Anmerkungen: jede mit ihrer Kennung (/NM) auf ihrer Seite, Notiz- und Textbox-Texte unverändert.
+        // Eigene Anmerkungen: jede mit ihrer Kennung (/NM) auf ihrer Seite, Text, Kommentar und Autor unverändert.
         for (index, ref) in plan.pages.enumerated() where !ref.annotations.isEmpty {
             let found = ownAnnotations(on: written.page(at: index))
             let complete = ref.annotations.filter { annotation in
                 guard let written = found[annotation.id.uuidString] else { return false }
-                switch annotation.kind {
-                case let .note(_, text), let .textBox(_, text, _): return (written.contents ?? "") == text
-                default: return true
-                }
+                return (written.contents ?? "") == (annotation.text ?? "")
+                    && (annotation.author == nil || written.userName == annotation.author)
             }.count
             if complete < ref.annotations.count {
                 failures.append(.annotationsMissing(page: index + 1, expected: ref.annotations.count, actual: complete))
@@ -190,13 +195,19 @@ public enum SaveVerifier {
             if !stale.isEmpty {
                 failures.append(.staleAnnotations(page: index + 1, count: stale.count))
             }
-            // Gelöschte Anmerkungen der Quelle fehlen.
-            if !ref.removedSourceAnnotations.isEmpty, let source = plan.source(of: ref), let cgPage = page.pageRef,
-               let info = SourceAnnotations.info(source: source, content: contents[ref.source], pageIndex: ref.index) {
+            guard let source = plan.source(of: ref), let cgPage = page.pageRef,
+                  let info = SourceAnnotations.info(source: source, content: contents[ref.source], pageIndex: ref.index)
+            else { continue }
+            let entries = SourceAnnotations.entries(of: cgPage)
+            // Gelöschte und ersetzte Anmerkungen der Quelle fehlen. Der Ersatz selbst kann genauso aussehen.
+            if !ref.removedSourceAnnotations.isEmpty {
+                let names = Set(planned.map(\.uuidString))
                 let left = SourceAnnotations.leftovers(of: ref.removedSourceAnnotations, in: info,
-                                                       written: SourceAnnotations.entries(of: cgPage))
+                                                       written: entries.filter { !names.contains($0.name ?? "") })
                 if left > 0 { failures.append(.removedAnnotationsPresent(page: index + 1, count: left)) }
             }
+            let detached = detachedReplies(ref, info: info, written: entries)
+            if detached > 0 { failures.append(.repliesDetached(page: index + 1, count: detached)) }
         }
         for index in 0..<reference.pageCount {
             guard let original = reference.page(at: index), let copy = written.page(at: index) else { continue }
@@ -288,6 +299,22 @@ public enum SaveVerifier {
     private static func normalized(_ text: String?) -> String {
         (text ?? "").unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) }
             .map(String.init).joined()
+    }
+
+    /// Wie viele Antworten auf ersetzte Anmerkungen der Quelle in der geschriebenen Seite nicht auf den Ersatz zeigen.
+    static func detachedReplies(_ page: PageRef, info: SourceAnnotations.PageInfo,
+                                written: [SourceAnnotations.Entry]) -> Int {
+        let own = page.annotations.filter { $0.replacesSource != nil }
+        let gone = info.replacedByOwn.union(page.removedSourceAnnotations).subtracting(own.compactMap(\.replacesSource))
+        return own.reduce(0) { total, annotation in
+            let expected = info.entries.indices.filter {
+                info.entries[$0].inReplyTo == annotation.replacesSource && !gone.contains($0)
+            }.count
+            guard expected > 0 else { return total }
+            let position = written.firstIndex { $0.name == annotation.id.uuidString }
+            let actual = written.filter { $0.inReplyTo != nil && $0.inReplyTo == position }.count
+            return total + max(0, expected - actual)
+        }
     }
 
     /// Anmerkungen einer Seite nach ihrer Kennung `/NM`.

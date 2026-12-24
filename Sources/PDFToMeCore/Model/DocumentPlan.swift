@@ -206,6 +206,37 @@ public struct DocumentPlan: Identifiable, Hashable, Sendable {
         try perform(.removeSourceAnnotations(page: page, indices: new))
     }
 
+    /// Ersetzt eine Anmerkung der Quellseite durch eine eigene (erstes Bearbeiten), als ein Undo-Schritt. `indices`
+    /// sind die Positionen, die dafür entfallen: die Anmerkung selbst und ihr Popup.
+    public mutating func replaceSourceAnnotations(_ indices: [Int], with annotation: PageAnnotation,
+                                                  on page: PageRef.ID) throws {
+        guard let ref = self.page(withID: page) else { throw DocumentPlanError.unknownPage(page) }
+        guard annotation.isValid, let replaced = annotation.replacesSource, indices.contains(replaced),
+              !ref.removedSourceAnnotations.contains(replaced)
+        else { throw DocumentPlanError.invalidAnnotation }
+        let new = Set(indices).subtracting(ref.removedSourceAnnotations).sorted()
+        try perform(.group([.removeSourceAnnotations(page: page, indices: new),
+                            .addAnnotation(page: page, annotation: annotation)]))
+    }
+
+    /// Löscht eigene Anmerkungen und solche der Quellseite in einem Undo-Schritt (eine Anmerkung mit Antworten).
+    /// Schon gelöschte der Quellseite werden übergangen; bleibt nichts, entsteht keine Operation.
+    public mutating func removeAnnotations(_ own: Set<PageAnnotation.ID>, sourceIndices: [Int],
+                                           on page: PageRef.ID) throws {
+        guard let ref = self.page(withID: page) else { throw DocumentPlanError.unknownPage(page) }
+        guard sourceIndices.allSatisfy({ $0 >= 0 }) else { throw DocumentPlanError.invalidAnnotation }
+        // Von hinten, damit die Stellen der übrigen gültig bleiben.
+        var operations = ref.annotations.enumerated().reversed().filter { own.contains($0.element.id) }
+            .map { PlanOperation.removeAnnotation(page: page, annotation: $0.element, index: $0.offset) }
+        let new = Set(sourceIndices).subtracting(ref.removedSourceAnnotations).sorted()
+        if !new.isEmpty { operations.append(.removeSourceAnnotations(page: page, indices: new)) }
+        switch operations.count {
+        case 0: return
+        case 1: try perform(operations[0])
+        default: try perform(.group(operations))
+        }
+    }
+
     // MARK: Undo und Redo
 
     public var canUndo: Bool { !undoStack.isEmpty }

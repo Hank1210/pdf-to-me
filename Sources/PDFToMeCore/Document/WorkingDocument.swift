@@ -105,18 +105,79 @@ public final class WorkingDocument {
         TextRecognitionRun.pendingJobs(plan: plan, contents: contents, cache: recognitionCache)
     }
 
-    // MARK: Anmerkungen der Quellen
+    // MARK: Anmerkungen
 
     /// Löscht eine Anmerkung aus einer Quelldatei samt Popup und Antworten, als ein Undo-Schritt. Gibt `false`
     /// zurück, wenn es nichts zu löschen gibt (z. B. ein Link).
     @discardableResult
     public func removeSourceAnnotation(_ ref: SourceAnnotationRef) throws -> Bool {
-        guard let page = plan.page(withID: ref.page), let source = plan.source(of: page) else { return false }
-        let indices = SourceAnnotations.removal(of: ref.index, source: source, content: contents[page.source],
-                                                pageIndex: page.index)
-        guard !indices.isEmpty else { return false }
-        try change { try $0.removeSourceAnnotations(indices, on: ref.page) }
-        return true
+        try removeThread(of: ref.index, on: ref.page, own: [])
+    }
+
+    /// Löscht eine eigene Anmerkung. Stand sie schon in der Datei, gehen die Antworten darauf mit, wie bei
+    /// `removeSourceAnnotation`; sonst blieben sie ohne Bezug stehen.
+    public func removeAnnotation(_ id: PageAnnotation.ID) throws {
+        guard let (page, index) = plan.annotation(withID: id) else { throw DocumentPlanError.unknownAnnotation(id) }
+        guard let replaced = page.annotations[index].replacesSource else {
+            return try change { try $0.removeAnnotation(id) }
+        }
+        try removeThread(of: replaced, on: page.id, own: [id])
+    }
+
+    @discardableResult
+    private func removeThread(of index: Int, on page: PageRef.ID, own: Set<PageAnnotation.ID>) throws -> Bool {
+        guard let ref = plan.page(withID: page) else { return false }
+        let info = annotationInfo(page) ?? SourceAnnotations.PageInfo(entries: [], takenOver: [])
+        let thread = Set(SourceAnnotations.thread(of: index, in: info))
+        // Antworten, die selbst schon bearbeitet wurden, stehen als eigene im Plan.
+        let edited = ref.annotations.filter { $0.replacesSource.map(thread.contains) ?? false }.map(\.id)
+        let before = plan
+        try change {
+            try $0.removeAnnotations(own.union(edited), sourceIndices: thread.subtracting(info.replacedByOwn).sorted(),
+                                     on: page)
+        }
+        return plan != before
+    }
+
+    /// Eine Anmerkung aus einer Quelldatei als eigene, zum Bearbeiten, oder der Grund, warum das nicht geht.
+    /// Der Plan ändert sich erst mit `replaceSourceAnnotation`.
+    public func editableSourceAnnotation(_ ref: SourceAnnotationRef) -> Result<PageAnnotation, NotEditable> {
+        guard let info = annotationInfo(ref.page), info.entries.indices.contains(ref.index),
+              !info.replacedByOwn.contains(ref.index),
+              plan.page(withID: ref.page)?.removedSourceAnnotations.contains(ref.index) == false
+        else { return .failure(.incomplete) }
+        return info.entries[ref.index].conversion.map { $0.withNewID(replacing: ref.index) }
+    }
+
+    /// Ersetzt eine Anmerkung aus einer Quelldatei durch ihre bearbeitete Fassung aus `editableSourceAnnotation`, als
+    /// ein Undo-Schritt. Autor, Erstellungsdatum und Antworten bleiben, das Änderungsdatum wird gesetzt.
+    public func replaceSourceAnnotation(_ ref: SourceAnnotationRef, with edited: PageAnnotation,
+                                        date: Date = Date()) throws {
+        guard let info = annotationInfo(ref.page), info.entries.indices.contains(ref.index) else {
+            throw DocumentPlanError.invalidAnnotation
+        }
+        var annotation = AnnotationPDF.fittingText(edited)
+        annotation.replacesSource = ref.index
+        annotation.modificationDate = AnnotationPDF.pdfDate(date)
+        let indices = [ref.index] + SourceAnnotations.popups(of: ref.index, in: info.entries)
+        try change { try $0.replaceSourceAnnotations(indices, with: annotation, on: ref.page) }
+    }
+
+    /// Ändert eine eigene Anmerkung. Stammt sie ursprünglich aus einem anderen Programm, wird ihr Änderungsdatum neu
+    /// gesetzt.
+    public func changeAnnotation(_ new: PageAnnotation, date: Date = Date()) throws {
+        guard let (page, index) = plan.annotation(withID: new.id), page.annotations[index] != new else { return }
+        var new = new
+        if new.modificationDate != nil {
+            new = AnnotationPDF.fittingText(new)
+            new.modificationDate = AnnotationPDF.pdfDate(date)
+        }
+        try change { try $0.changeAnnotation(new) }
+    }
+
+    private func annotationInfo(_ page: PageRef.ID) -> SourceAnnotations.PageInfo? {
+        guard let page = plan.page(withID: page), let source = plan.source(of: page) else { return nil }
+        return SourceAnnotations.info(source: source, content: contents[page.source], pageIndex: page.index)
     }
 
     public func undo() throws { try change { try $0.undo() } }

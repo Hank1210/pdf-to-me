@@ -52,13 +52,19 @@ public enum AnnotationPDF {
             "/F 4",   // drucken
             "/NM \(text(annotation.id.uuidString))",
         ]
+        var stored = annotation
+        stored.replacesSource = nil   // gilt nur im Plan
         let embedded = SourceAnnotations.Embedded(version: SourceAnnotations.Embedded.currentVersion,
-                                                  annotation: annotation)
+                                                  annotation: stored)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         if let json = try? encoder.encode(embedded) {
             entries.append("/\(dataKey) <\(json.map { String(format: "%02X", $0) }.joined())>")
         }
+        if let content = annotation.text { entries.append("/Contents \(text(content))") }
+        if let author = annotation.author { entries.append("/T \(text(author))") }
+        if let date = annotation.creationDate { entries.append("/CreationDate \(dateText(date))") }
+        if let date = annotation.modificationDate { entries.append("/M \(dateText(date))") }
         let border = "/BS << /W \(number(annotation.lineWidth)) /S /S >>"
         switch annotation.kind {
         case let .markup(style, lines):
@@ -73,21 +79,36 @@ public enum AnnotationPDF {
                 numbers($0.minX, $0.maxY, $0.maxX, $0.maxY, $0.minX, $0.minY, $0.maxX, $0.minY)
             }
             entries.append("/QuadPoints [\(quads.joined(separator: " "))]")
-        case let .note(_, content):
-            entries += ["/Subtype /Text", "/Name /Comment", "/Open false", "/Contents \(text(content))"]
+        case .note:
+            entries += ["/Subtype /Text", "/Name /Comment", "/Open false"]
         case let .ink(strokes):
             let list = strokes.map { "[\($0.map { numbers($0.x, $0.y) }.joined(separator: " "))]" }
             entries += ["/Subtype /Ink", "/InkList [\(list.joined(separator: " "))]", border]
         case let .shape(style, _):
             entries += ["/Subtype \(style == .rectangle ? "/Square" : "/Circle")", border]
-        case let .textBox(_, content, fontSize):
+        case let .textBox(_, _, fontSize):
             entries += [
-                "/Subtype /FreeText", "/Contents \(text(content))",
+                "/Subtype /FreeText",
                 "/DA \(text("/Helv \(number(fontSize)) Tf \(numbers(color.red, color.green, color.blue)) rg"))",
             ]
             if annotation.textRotation != .none { entries.append("/Rotate \(annotation.textRotation.degrees)") }
         }
         return "<< \(entries.joined(separator: " ")) >>"
+    }
+
+    /// Ein Datum in PDF-Schreibweise; reines ASCII, damit andere Programme es als Datum erkennen.
+    static func dateText(_ date: String) -> String {
+        guard date.utf8.allSatisfy({ (0x20..<0x7F).contains($0) }) else { return text(date) }
+        return "<" + date.utf8.map { String(format: "%02X", $0) }.joined() + ">"
+    }
+
+    /// Ein Zeitpunkt in PDF-Schreibweise, in UTC: verrät keine Zeitzone.
+    static func pdfDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "'D:'yyyyMMddHHmmss'Z'"
+        return formatter.string(from: date)
     }
 
     /// Text als UTF-16BE mit Byte-Order-Mark in Hex-Schreibweise: sicher für jedes Zeichen, ohne Maskieren.
@@ -194,6 +215,34 @@ public enum AnnotationPDF {
             drawText(content, fontSize: fontSize, color: cgColor, in: boxRect.cgRect,
                      rotation: annotation.textRotation, context: context)
         }
+    }
+
+    /// Dieselbe Textbox, in Leserichtung nach unten vergrößert, bis ihr ganzer Text hineinpasst. Andere Programme
+    /// setzen Text enger; ohne das fiele nach dem Umwandeln die letzte Zeile weg.
+    static func fittingText(_ annotation: PageAnnotation) -> PageAnnotation {
+        guard case let .textBox(box, string, fontSize) = annotation.kind, !string.isEmpty else { return annotation }
+        let turned = annotation.textRotation == .quarter || annotation.textRotation == .threeQuarters
+        let width = (turned ? box.height : box.width) - 4, height = (turned ? box.width : box.height) - 4
+        guard width > 0 else { return annotation }
+        let attributed = NSAttributedString(string: string, attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String):
+                CTFontCreateWithName("Helvetica" as CFString, CGFloat(fontSize), nil),
+        ])
+        let needed = CTFramesetterSuggestFrameSizeWithConstraints(
+            CTFramesetterCreateWithAttributedString(attributed), CFRange(location: 0, length: 0), nil,
+            CGSize(width: width, height: .greatestFiniteMagnitude), nil).height
+        let extra = Double(needed.rounded(.up)) + 1 - height
+        guard extra > 0 else { return annotation }
+        var rect = box
+        switch annotation.textRotation {
+        case .none: (rect.y, rect.height) = (box.y - extra, box.height + extra)
+        case .quarter: rect.width += extra
+        case .half: rect.height += extra
+        case .threeQuarters: (rect.x, rect.width) = (box.x - extra, box.width + extra)
+        }
+        var result = annotation
+        result.kind = .textBox(rect: rect, text: string, fontSize: fontSize)
+        return result
     }
 
     /// Text im Kasten, so gedreht, dass er aufrecht steht, wenn die Seite mit `rotation` angezeigt wird.

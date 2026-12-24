@@ -21,6 +21,10 @@ public enum SourceAnnotations {
         var name: String?
         /// Die mitgeschriebene Anmerkung, nur wenn sie gültig ist und noch zum Wörterbuch passt.
         var embedded: PageAnnotation?
+        /// Autor `/T`.
+        var author: String?
+        /// Dieselbe Anmerkung als eigene, oder der Grund, warum sie sich nicht bearbeiten lässt.
+        var conversion: Result<PageAnnotation, NotEditable> = .failure(.unsupportedKind)
         /// Positionen in `/Annots`: das Popup dieser Anmerkung (`/Popup`), bei einem Popup seine Anmerkung
         /// (`/Parent`), bei einer Antwort die beantwortete Anmerkung (`/IRT`).
         var popup: Int?
@@ -33,6 +37,13 @@ public enum SourceAnnotations {
         var entries: [Entry]
         /// Die als eigene übernommenen Anmerkungen (leer, wenn die Liste nicht zu PDFKit passt).
         var takenOver: [TakenOver]
+
+        /// Positionen, die wegen übernommener Anmerkungen entfallen: diese selbst und Popups, die ein anderes Programm
+        /// ihnen gegeben hat.
+        var replacedByOwn: Set<Int> {
+            let own = takenOver.map(\.index)
+            return Set(own).union(own.flatMap { SourceAnnotations.popups(of: $0, in: entries) })
+        }
     }
 
     /// Format der mitgeschriebenen Daten.
@@ -106,6 +117,8 @@ public enum SourceAnnotations {
         entry.color = numbers(annotation, "C")
         entry.contents = text(annotation, "Contents")
         entry.name = text(annotation, "NM")
+        entry.author = text(annotation, "T")
+        entry.conversion = AnnotationConversion.convert(annotation, entry)
         var data: CGPDFStringRef?
         if CGPDFDictionaryGetString(annotation, AnnotationPDF.dataKey, &data), let data,
            let bytes = CGPDFStringGetBytePtr(data) {
@@ -132,12 +145,7 @@ public enum SourceAnnotations {
         guard let written = entry.color, written.count == 3,
               zip(written, [color.red, color.green, color.blue]).allSatisfy({ abs($0 - $1) < 0.001 })
         else { return false }
-        switch annotation.kind {
-        case let .note(_, text), let .textBox(_, text, _):
-            return (entry.contents ?? "") == text
-        default:
-            return entry.contents == nil
-        }
+        return (entry.contents ?? "") == (annotation.text ?? "")
     }
 
     // MARK: Übernehmen
@@ -195,7 +203,7 @@ public enum SourceAnnotations {
     /// Die Positionen in `/Annots`, deren Anmerkung als eigene übernommen wird. Diese Fassung zeigen weder die
     /// Vorschau noch die gespeicherte Datei; an ihre Stelle tritt die Anmerkung aus dem Plan.
     public static func takenOver(source: SourceFile, content: LoadedSource.Content?, pageIndex: Int) -> [Int] {
-        embedded(source: source, content: content, pageIndex: pageIndex).map(\.index)
+        (info(source: source, content: content, pageIndex: pageIndex)?.replacedByOwn ?? []).sorted()
     }
 
     /// Die Seiten einer geladenen Quelle für den Plan, mit den übernommenen Anmerkungen. Jede bekommt eine neue
@@ -204,7 +212,7 @@ public enum SourceAnnotations {
         let source = loaded.source
         return (0..<max(source.pageCount, 0)).map { index in
             let annotations = embedded(source: source, content: loaded.content, pageIndex: index)
-                .map { $0.annotation.withNewID() }
+                .map { $0.annotation.withNewID(replacing: $0.index) }
             return PageRef(source: source.id, index: index, annotations: annotations)
         }
     }
@@ -221,21 +229,28 @@ public enum SourceAnnotations {
     /// darauf (mit deren Popups), sonst blieben verwaiste Antworten stehen. Ein Popup steht für seine Anmerkung.
     /// Übernommene eigene Anmerkungen gehören nicht dazu; sie stehen im Plan. Leer, wenn nichts zu löschen ist.
     static func removal(of index: Int, in info: PageInfo) -> [Int] {
+        let own = Set(info.takenOver.map(\.index))
+        return thread(of: index, in: info).filter { !own.contains($0) }
+    }
+
+    /// Die Popups einer Anmerkung, gleich in welcher Richtung der Verweis steht.
+    static func popups(of index: Int, in entries: [Entry]) -> [Int] {
+        entries.indices.filter { entries[$0].subtype == "Popup" && entries[$0].parent == index || entries[index].popup == $0 }
+    }
+
+    /// Eine Anmerkung mit allen Antworten darauf und allen Popups, auch solche, die als eigene im Plan stehen.
+    static func thread(of index: Int, in info: PageInfo) -> [Int] {
         let entries = info.entries
         guard entries.indices.contains(index) else { return [] }
         var start = index
         if entries[index].subtype == "Popup", let parent = entries[index].parent { start = parent }
         guard isRemovable(entries[start].subtype) else { return [] }
-        let own = Set(info.takenOver.map(\.index))
         var result = Set<Int>()
         var queue = [start]
         while let current = queue.popLast() {
-            guard !own.contains(current), result.insert(current).inserted else { continue }
-            if let popup = entries[current].popup { result.insert(popup) }
+            guard result.insert(current).inserted else { continue }
+            result.formUnion(popups(of: current, in: entries))
             for (other, entry) in entries.enumerated() where entry.inReplyTo == current { queue.append(other) }
-        }
-        for (other, entry) in entries.enumerated() where entry.subtype == "Popup" {
-            if let parent = entry.parent, result.contains(parent) { result.insert(other) }
         }
         return result.sorted()
     }
@@ -319,9 +334,13 @@ public enum SourceAnnotations {
 
     // MARK: Hilfen
 
-    private static func numbers(_ dictionary: CGPDFDictionaryRef, _ key: String) -> [Double]? {
+    static func numbers(_ dictionary: CGPDFDictionaryRef, _ key: String) -> [Double]? {
         var array: CGPDFArrayRef?
         guard CGPDFDictionaryGetArray(dictionary, key, &array), let array else { return nil }
+        return numbers(array)
+    }
+
+    static func numbers(_ array: CGPDFArrayRef) -> [Double]? {
         var values: [Double] = []
         for index in 0..<CGPDFArrayGetCount(array) {
             var value: CGPDFReal = 0
@@ -331,7 +350,7 @@ public enum SourceAnnotations {
         return values
     }
 
-    private static func text(_ dictionary: CGPDFDictionaryRef, _ key: String) -> String? {
+    static func text(_ dictionary: CGPDFDictionaryRef, _ key: String) -> String? {
         var string: CGPDFStringRef?
         guard CGPDFDictionaryGetString(dictionary, key, &string), let string else { return nil }
         return CGPDFStringCopyTextString(string) as String?
@@ -339,8 +358,14 @@ public enum SourceAnnotations {
 }
 
 extension PageAnnotation {
-    /// Dieselbe Anmerkung mit neuer Kennung.
-    func withNewID() -> PageAnnotation {
-        PageAnnotation(kind: kind, color: color, lineWidth: lineWidth, textRotation: textRotation)
+    /// Dieselbe Anmerkung mit neuer Kennung, als Ersatz für die an Position `index` der Quellseite.
+    func withNewID(replacing index: Int) -> PageAnnotation {
+        var copy = PageAnnotation(kind: kind, color: color, lineWidth: lineWidth, textRotation: textRotation)
+        copy.comment = comment
+        copy.author = author
+        copy.creationDate = creationDate
+        copy.modificationDate = modificationDate
+        copy.replacesSource = index
+        return copy
     }
 }

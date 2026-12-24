@@ -80,7 +80,8 @@ public struct AnnotationColor: Codable, Hashable, Sendable {
 /// Plan: Eine Anmerkung dreht sich mit ihrer Seite wie auf Papier. Notiz- und Textbox-Text stehen in der Richtung,
 /// in der die Seite beim Anlegen angezeigt wurde (`textRotation`).
 ///
-/// Anmerkungen aus den Quelldateien gehören nicht hierher; sie bleiben beim Speichern unverändert erhalten.
+/// Anmerkungen aus den Quelldateien gehören nicht hierher; sie bleiben beim Speichern unverändert erhalten. Erst beim
+/// Bearbeiten ersetzt eine eigene die aus der Datei (`SourceAnnotations.converted`, `replacesSource`).
 /// Notiz- und Textbox-Texte werden mit der Sitzung gesichert (Absturzsicherheit), nie protokolliert.
 public struct PageAnnotation: Identifiable, Codable, Hashable, Sendable {
     public enum MarkupStyle: String, Codable, Hashable, Sendable, CaseIterable {
@@ -111,6 +112,18 @@ public struct PageAnnotation: Identifiable, Codable, Hashable, Sendable {
     public var lineWidth: Double
     /// Richtung des Textes bei Notizen und Textboxen: die Drehung, mit der die Seite beim Anlegen angezeigt wurde.
     public var textRotation: Rotation
+    /// Kommentar zu einer Markierung, Freihandzeichnung oder Form. Notizen und Textboxen tragen ihren Text in `kind`.
+    public var comment: String?
+    /// Autor (`/T`) und Erstellungsdatum (`/CreationDate`, unverändert in PDF-Schreibweise), nur bei Anmerkungen, die
+    /// aus einem anderen Programm stammen. Eigene Anmerkungen nennen keinen Autor.
+    public var author: String?
+    public var creationDate: String?
+    /// Änderungsdatum (`/M`) in PDF-Schreibweise; gesetzt, sobald eine Anmerkung aus einem anderen Programm bearbeitet
+    /// wurde.
+    public var modificationDate: String?
+    /// Position in `/Annots` der Quellseite, deren Anmerkung diese ersetzt; Antworten darauf gehören dann zu dieser.
+    /// Gilt nur im Plan und wird nicht in die Datei geschrieben.
+    public var replacesSource: Int?
 
     public init(id: UUID = UUID(), kind: Kind, color: AnnotationColor, lineWidth: Double = 2,
                 textRotation: Rotation = .none) {
@@ -124,10 +137,15 @@ public struct PageAnnotation: Identifiable, Codable, Hashable, Sendable {
     /// Obergrenzen gegen beschädigte oder unsinnige Sitzungsdateien.
     static let maxTextLength = 100_000
     static let maxPoints = 100_000
+    static let maxDetailLength = 1_000
 
     /// Ob die Werte brauchbar sind: endliche Koordinaten, sinnvolle Größen, nicht leer.
     public var isValid: Bool {
         guard color.isValid, lineWidth.isFinite, lineWidth > 0, lineWidth <= 100 else { return false }
+        guard (comment?.count ?? 0) <= Self.maxTextLength, comment == nil || allowsComment,
+              [author, creationDate, modificationDate].allSatisfy({ ($0?.count ?? 0) <= Self.maxDetailLength }),
+              (replacesSource ?? 0) >= 0
+        else { return false }
         switch kind {
         case let .markup(_, lines):
             return !lines.isEmpty && lines.count <= Self.maxPoints && lines.allSatisfy(\.isValid)
@@ -142,6 +160,32 @@ public struct PageAnnotation: Identifiable, Codable, Hashable, Sendable {
         case let .textBox(rect, text, fontSize):
             return rect.isValid && rect.width > 0 && rect.height > 0 && text.count <= Self.maxTextLength
                 && fontSize.isFinite && fontSize > 0 && fontSize <= 500
+        }
+    }
+
+    /// Notizen und Textboxen haben einen eigenen Text, alle anderen Arten einen Kommentar.
+    public var allowsComment: Bool {
+        switch kind {
+        case .note, .textBox: false
+        case .markup, .ink, .shape: true
+        }
+    }
+
+    /// Der Text der Anmerkung, wie er in der Datei steht (`/Contents`): Notiz- oder Textbox-Text oder Kommentar.
+    /// Ein leerer Kommentar entfällt.
+    public var text: String? {
+        get {
+            switch kind {
+            case let .note(_, text), let .textBox(_, text, _): text
+            case .markup, .ink, .shape: comment
+            }
+        }
+        set {
+            switch kind {
+            case let .note(point, _): kind = .note(at: point, text: newValue ?? "")
+            case let .textBox(rect, _, size): kind = .textBox(rect: rect, text: newValue ?? "", fontSize: size)
+            case .markup, .ink, .shape: comment = newValue.flatMap { $0.isEmpty ? nil : $0 }
+            }
         }
     }
 

@@ -100,7 +100,7 @@ public enum PlanAssembler {
                 if let info = SourceAnnotations.info(source: source, content: content, pageIndex: ref.index),
                    SourceAnnotations.matches(original.annotations, info.entries),
                    let counterparts = SourceAnnotations.counterparts(of: original.annotations, on: page.annotations) {
-                    let omitted = Set(info.takenOver.map(\.index)).union(ref.removedSourceAnnotations)
+                    let omitted = info.replacedByOwn.union(ref.removedSourceAnnotations)
                     var removed: [PDFAnnotation] = []
                     for (index, counterpart) in counterparts.enumerated() {
                         // Ein Popup, auf das seine Anmerkung nicht verweist (so speichert Vorschau Kommentare zu
