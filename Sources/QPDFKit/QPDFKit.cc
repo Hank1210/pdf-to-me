@@ -42,7 +42,8 @@ struct PageSpec {
     int index;
     int rotation;
     int overlay = -1;   // Index in QKComposer::overlays, -1 = keine
-    std::vector<int> annotations;   // Indizes in QKComposer::annotations
+    std::vector<std::pair<int, int>> annotations;   // Index in QKComposer::annotations und die Position in /Annots
+                                                    // der Quellseite, die sie ersetzt (-1 = keine)
     std::vector<int> drop;          // Positionen in /Annots der Quellseite, die nicht übernommen werden
 };
 
@@ -89,6 +90,85 @@ QPDFObjectHandle linkDestination(QPDFObjectHandle annotation) {
 void setLinkDestination(QPDFObjectHandle annotation, QPDFObjectHandle destination) {
     annotation.removeKey("/A");
     annotation.replaceKey("/Dest", destination);
+}
+
+/// Stellt die Anmerkungen einer kopierten Seite zusammen: die der Quelle ohne die weggelassenen, dann die eigenen.
+///
+/// Beziehungen (/IRT, /Popup, /Parent eines Popups) werden dabei nach der Quellseite neu gesetzt: Beim Kopieren
+/// legt qpdf neue Anmerkungen an, deren Verweise sonst auf verwaiste Zweitkopien zeigen. Verweise auf eine ersetzte
+/// Anmerkung zeigen auf ihren Ersatz, solche auf eine weggelassene entfallen. Läuft nach fixCopiedAnnotations, das
+/// /Annots der Kopie in der Reihenfolge der Quelle neu anlegt.
+void composeAnnotations(QPDF &out, QPDFObjectHandle page, QPDFObjectHandle original, PageSpec const &spec,
+                        std::vector<std::unique_ptr<Annotation>> const &own) {
+    std::vector<QPDFObjectHandle> items, sources;
+    auto annotations = page.getKey("/Annots");
+    auto sourceAnnotations = original.getKey("/Annots");
+    if (annotations.isArray()) items = annotations.getArrayAsVector();
+    if (sourceAnnotations.isArray()) sources = sourceAnnotations.getArrayAsVector();
+    bool aligned = items.size() == sources.size();
+    // Passt die Anzahl nicht, lieber nicht schreiben als eine Anmerkung doppelt oder eine falsche weglassen.
+    if (!aligned && !spec.drop.empty()) throw std::runtime_error("annotations of a source page do not match");
+
+    std::set<int> drop(spec.drop.begin(), spec.drop.end());
+    std::vector<QPDFObjectHandle> result;
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (drop.count(int(i)) == 0) result.push_back(items[i]);
+    }
+    // Eigene Anmerkungen: Koordinaten im Raum der Seite, unabhängig von /Rotate.
+    std::map<int, QPDFObjectHandle> replacements;
+    for (auto &[index, replaces] : spec.annotations) {
+        auto &source = *own[size_t(index)];
+        auto apPage = QPDFPageDocumentHelper(*source.appearance.pdf).getAllPages().front();
+        auto form = out.copyForeignObject(apPage.getFormXObjectForPage(true));
+        auto annotation = out.makeIndirectObject(source.dictionary.shallowCopy());
+        annotation.replaceKey("/AP", QPDFObjectHandle::newDictionary({{"/N", form}}));
+        annotation.replaceKey("/P", page);
+        result.push_back(annotation);
+        if (replaces >= 0) replacements.emplace(replaces, annotation);
+    }
+
+    if (aligned) {
+        std::map<QPDFObjGen, int> positions;
+        for (size_t i = 0; i < sources.size(); ++i) {
+            if (sources[i].isIndirect()) positions.emplace(sources[i].getObjGen(), int(i));
+        }
+        for (size_t i = 0; i < sources.size(); ++i) {
+            if (!sources[i].isDictionary() || !items[i].isDictionary()) continue;
+            bool dropped = drop.count(int(i)) != 0;
+            auto replacement = replacements.find(int(i));
+            if (dropped && replacement == replacements.end()) continue;
+            auto annotation = dropped ? replacement->second : items[i];
+            for (std::string key : {"/IRT", "/Popup", "/Parent"}) {
+                // Der Ersatz übernimmt nur, worauf die Anmerkung antwortet. /Parent ist bei Formularfeldern etwas
+                // anderes als bei Popups.
+                if (dropped && key != "/IRT") continue;
+                if (key == "/Parent" && !sources[i].getKey("/Subtype").isNameAndEquals("/Popup")) continue;
+                auto value = sources[i].getKey(key);
+                if (!value.isIndirect()) continue;
+                auto position = positions.find(value.getObjGen());
+                if (position == positions.end()) continue;
+                int target = position->second;
+                QPDFObjectHandle handle;
+                if (drop.count(target) == 0) {
+                    handle = items[size_t(target)];
+                } else if (replacements.count(target) != 0) {
+                    handle = replacements.at(target);
+                }
+                if (handle && handle.isIndirect()) {
+                    annotation.replaceKey(key, handle);
+                    auto type = sources[i].getKey("/RT");
+                    if (dropped && type.isName()) annotation.replaceKey("/RT", QPDFObjectHandle::newName(type.getName()));
+                } else {
+                    annotation.removeKey(key);
+                    if (key == "/IRT") annotation.removeKey("/RT");
+                }
+            }
+        }
+    }
+    // Die Liste wird neu angelegt statt verändert, damit eine mit anderen Seiten geteilte Liste unberührt bleibt.
+    if (!spec.drop.empty() || !spec.annotations.empty()) {
+        page.replaceKey("/Annots", QPDFObjectHandle::newArray(result));
+    }
 }
 
 }  // namespace
@@ -337,8 +417,8 @@ QKStatus qk_add_annotation(QKComposer *composer, const char *dictionary, const v
     }
 }
 
-void qk_annotate_last_page(QKComposer *composer, int annotation) {
-    if (!composer->pages.empty()) composer->pages.back().annotations.push_back(annotation);
+void qk_annotate_last_page(QKComposer *composer, int annotation, int replaces) {
+    if (!composer->pages.empty()) composer->pages.back().annotations.emplace_back(annotation, replaces);
 }
 
 void qk_drop_annotation_of_last_page(QKComposer *composer, int index) {
@@ -369,7 +449,7 @@ QKStatus qk_write(QKComposer *composer, const char *path, const char *password, 
                 copyMessage("overlay reference out of range", error, error_length);
                 return QK_FAILED;
             }
-            for (int annotation : spec.annotations) {
+            for (auto &[annotation, replaces] : spec.annotations) {
                 if (annotation < 0 || annotation >= int(composer->annotations.size())) {
                     copyMessage("annotation reference out of range", error, error_length);
                     return QK_FAILED;
@@ -423,24 +503,6 @@ QKStatus qk_write(QKComposer *composer, const char *path, const char *password, 
                 outForms.fixCopiedAnnotations(copy, original, *source.forms);
                 if (source.forms->getNeedAppearances()) needAppearances = true;
             }
-            // Anmerkungen der Quelle weglassen, die als eigene neu geschrieben werden. Erst hier: fixCopiedAnnotations
-            // legt /Annots der Kopie neu an, in der Reihenfolge der Quelle. Passt die Anzahl nicht, lieber nicht
-            // schreiben als eine Anmerkung doppelt oder eine falsche weglassen.
-            if (!spec.drop.empty()) {
-                auto annotations = copy.getKey("/Annots");
-                auto sourceAnnotations = original.getKey("/Annots");
-                if (!annotations.isArray() || !sourceAnnotations.isArray() ||
-                    annotations.getArrayNItems() != sourceAnnotations.getArrayNItems()) {
-                    throw std::runtime_error("annotations of a source page do not match");
-                }
-                std::set<int> drop(spec.drop.begin(), spec.drop.end());
-                std::vector<QPDFObjectHandle> keep;
-                int position = 0;
-                for (auto &item : annotations.aitems()) {
-                    if (drop.count(position++) == 0) keep.push_back(item);
-                }
-                copy.replaceKey("/Annots", QPDFObjectHandle::newArray(keep));
-            }
             // Erst überlagern, dann drehen: Die Überlagerung passt zur Seite, wie die Quelle sie anzeigt, und dreht
             // sich danach mit ihr.
             if (spec.overlay >= 0) {
@@ -455,25 +517,7 @@ QKStatus qk_write(QKComposer *composer, const char *path, const char *password, 
                 placeOverlay(copy, form->second);
             }
             if (spec.rotation % 360 != 0) page.rotatePage(spec.rotation, true);
-            // Eigene Anmerkungen: Koordinaten im Raum der Seite, unabhängig von /Rotate. Die Liste /Annots wird neu
-            // angelegt statt verändert, damit eine mit anderen Seiten geteilte Liste unberührt bleibt.
-            if (!spec.annotations.empty()) {
-                std::vector<QPDFObjectHandle> annotations;
-                auto existing = copy.getKey("/Annots");
-                if (existing.isArray()) {
-                    for (auto &item : existing.aitems()) annotations.push_back(item);
-                }
-                for (int index : spec.annotations) {
-                    auto &source = *composer->annotations[size_t(index)];
-                    auto apPage = QPDFPageDocumentHelper(*source.appearance.pdf).getAllPages().front();
-                    auto form = out.copyForeignObject(apPage.getFormXObjectForPage(true));
-                    auto annotation = out.makeIndirectObject(source.dictionary.shallowCopy());
-                    annotation.replaceKey("/AP", QPDFObjectHandle::newDictionary({{"/N", form}}));
-                    annotation.replaceKey("/P", copy);
-                    annotations.push_back(annotation);
-                }
-                copy.replaceKey("/Annots", QPDFObjectHandle::newArray(annotations));
-            }
+            composeAnnotations(out, copy, original, spec, composer->annotations);
             firstCopy.emplace(std::make_pair(spec.source, original.getObjGen()), copy);
             copied.emplace_back(copy, spec.source);
         }

@@ -139,7 +139,7 @@ public struct QPDFKitWriter: PDFWriting {
             guard status.code == QK_OK else {
                 throw WriterError.engineFailed(fileName: fileName, reason: status.message)
             }
-            qk_annotate_last_page(composer, index)
+            qk_annotate_last_page(composer, index, -1)
         }
     }
 

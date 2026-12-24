@@ -143,6 +143,25 @@ final class SourceAnnotationRemovalTests: XCTestCase {
         XCTAssertEqual(SourceAnnotations.removal(of: 1, in: try info(reopened)), [0, 1])
     }
 
+    /// Antwort und Popups zeigen auf die Anmerkungen der Seite, nicht auf verwaiste Kopien: Jede steht genau so oft in
+    /// der Datei, wie sie auf Seiten vorkommt.
+    func testRelationsPointToTheAnnotationsOnThePage() throws {
+        let document = try open(commentedPDF())
+        XCTAssertEqual(try occurrences(of: "Bitte pruefen", in: document), 1)
+        try document.change { plan in
+            try plan.insert([PageRef(source: plan.sources[0].id, index: 0)], at: 1)
+        }
+        XCTAssertEqual(try occurrences(of: "Bitte pruefen", in: document), 2)
+    }
+
+    /// Wie oft ein Text in den Objekten der geschriebenen Datei steht (ohne Objekt-Streams, unkomprimiert lesbar).
+    private func occurrences(of text: String, in document: WorkingDocument) throws -> Int {
+        let url = corpus.url("Raw-\(UUID().uuidString).pdf")
+        try QPDFKitWriter().compose(document.plan, contents: document.contents, to: url,
+                                    options: WriteOptions(compact: false))
+        return String(decoding: try Data(contentsOf: url), as: UTF8.self).components(separatedBy: text).count - 1
+    }
+
     /// Gelöscht gehört zur Seite: Eine zweite Seite aus derselben Quellseite zeigt die Anmerkung weiter.
     func testDuplicatePageKeepsItsAnnotations() throws {
         let document = try open(commentedPDF())

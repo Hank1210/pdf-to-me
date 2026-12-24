@@ -57,8 +57,10 @@ QKStatus qk_add_annotation(QKComposer *composer, const char *dictionary, const v
                            int *index, char *error, size_t error_length);
 
 /// Hängt die Anmerkung `annotation` an die zuletzt hinzugefügte Seite. Jede Anmerkung gehört zu genau einer Seite.
-/// Vorhandene Anmerkungen der Seite bleiben; die neuen kommen danach (liegen also oben).
-void qk_annotate_last_page(QKComposer *composer, int annotation);
+/// Vorhandene Anmerkungen der Seite bleiben; die neuen kommen danach (liegen also oben). `replaces` ist die Position
+/// in /Annots der Quellseite, die sie ersetzt, sonst -1: Antworten darauf zeigen dann auf die neue Anmerkung. Die
+/// ersetzte muss zusätzlich mit `qk_drop_annotation_of_last_page` weggelassen werden.
+void qk_annotate_last_page(QKComposer *composer, int annotation, int replaces);
 
 /// Lässt auf der zuletzt hinzugefügten Seite die Anmerkung an Position `index` von `/Annots` der Quellseite weg.
 void qk_drop_annotation_of_last_page(QKComposer *composer, int index);
