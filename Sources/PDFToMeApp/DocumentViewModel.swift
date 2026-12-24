@@ -57,9 +57,14 @@ final class DocumentViewModel {
             case .own:
                 loc("Ziehen verschiebt, Doppelklick bearbeitet den Text, ⌫ löscht.",
                     "Drag to move, double-click to edit text, ⌫ to delete.")
-            case .source:
-                loc("Anmerkung aus der Datei: ⌫ löscht sie samt Antworten.",
-                    "Annotation from the file: ⌫ deletes it with its replies.")
+            case let .source(ref):
+                switch working.editableSourceAnnotation(ref) {
+                case .success:
+                    loc("Ziehen verschiebt, Doppelklick bearbeitet den Text, ⌫ löscht samt Antworten.",
+                        "Drag to move, double-click to edit text, ⌫ to delete with replies.")
+                case let .failure(reason):
+                    reason.message + loc(" ⌫ löscht sie samt Antworten.", " ⌫ deletes it with its replies.")
+                }
             }
         case .highlight, .underline, .strikeOut:
             loc("Text mit der Maus auswählen.", "Select text with the mouse.")

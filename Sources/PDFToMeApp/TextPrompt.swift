@@ -1,10 +1,11 @@
 import AppKit
 import DocKit
 
-/// Fragt einen mehrzeiligen Text ab, z. B. für Notizen und Textboxen. `nil` bei Abbruch oder leerem Text.
+/// Fragt einen mehrzeiligen Text ab, z. B. für Notizen und Textboxen. `nil` bei Abbruch oder leerem Text; mit
+/// `allowsEmpty` ist auch ein leerer Text eine Antwort (Kommentar entfernen).
 @MainActor
 enum TextPrompt {
-    static func ask(title: String, initial: String = "", confirm: String) -> String? {
+    static func ask(title: String, initial: String = "", confirm: String, allowsEmpty: Bool = false) -> String? {
         let alert = NSAlert()
         alert.messageText = title
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 320, height: 110))
@@ -36,6 +37,6 @@ enum TextPrompt {
         }
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
         let value = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.isEmpty ? nil : value
+        return value.isEmpty && !allowsEmpty ? nil : value
     }
 }

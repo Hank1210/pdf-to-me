@@ -20,10 +20,14 @@ protocol AnnotationInput: AnyObject {
     func selectSourceAnnotation(at point: CGPoint, on page: PDFPage) -> Bool
     /// Der lesbare Text eines Kommentars oder einer Notiz an einem Punkt der Seite, `nil`, wenn dort keiner ist.
     func comment(at point: CGPoint, on page: PDFPage) -> AnnotationComment?
-    /// Eine eigene Anmerkung wurde verschoben.
-    func change(_ annotation: PageAnnotation)
-    /// Doppelklick: den Text einer Notiz oder Textbox bearbeiten.
-    func editText(of annotation: PageAnnotation)
+    /// Die ausgewählte Anmerkung aus der Datei als eigene, zum Verschieben; `nil`, wenn sie sich nicht bearbeiten lässt.
+    func editableSelectedSourceAnnotation() -> (annotation: PageAnnotation, shown: PDFAnnotation)?
+    /// Die ausgewählte Anmerkung wurde verschoben; `annotation` ist ihre neue Fassung.
+    func moveSelectedAnnotation(to annotation: PageAnnotation)
+    /// Doppelklick oder „Bearbeiten“: den Text oder Kommentar einer Anmerkung bearbeiten.
+    func editText(of selection: AnnotationSelection)
+    /// Doppelklick: den Text oder Kommentar der ausgewählten Anmerkung bearbeiten.
+    func editTextOfSelectedAnnotation()
     func deleteSelectedAnnotation()
 }
 
@@ -43,8 +47,11 @@ final class AnnotatingPDFView: PDFView {
     private var draftStartInView: CGPoint = .zero
     private var draftAnnotation: PreviewAnnotation?
 
-    /// Verschieben einer ausgewählten Anmerkung: das Original, sein Platzhalter in der Vorschau und der Startpunkt.
-    private var moving: (annotation: PageAnnotation, preview: PreviewAnnotation, page: PDFPage, start: CGPoint)?
+    /// Verschieben einer ausgewählten Anmerkung: das Original (bei einer aus der Datei ihre bearbeitbare Fassung), was
+    /// die Vorschau dafür anzeigt, und der Startpunkt.
+    private var moving: (annotation: PageAnnotation, shown: PDFAnnotation, page: PDFPage, start: CGPoint)?
+    /// Auf eine Anmerkung geklickt: Der Kommentar erscheint erst beim Loslassen, wenn nicht gezogen wurde.
+    private var pendingComment: CGPoint?
 
     private var commentPopover: NSPopover?
 
@@ -106,9 +113,16 @@ final class AnnotatingPDFView: PDFView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        let commentPoint = pendingComment
+        pendingComment = nil
         if let moving {
             let point = convert(convert(event.locationInWindow, from: nil), to: moving.page)
-            finishMove(dx: point.x - moving.start.x, dy: point.y - moving.start.y)
+            let moved = finishMove(dx: point.x - moving.start.x, dy: point.y - moving.start.y)
+            if !moved, let commentPoint { _ = showComment(at: commentPoint) }
+            return
+        }
+        if let commentPoint {
+            _ = showComment(at: commentPoint)
             return
         }
         if let style = input?.activeTool?.markupStyle {
@@ -135,7 +149,11 @@ final class AnnotatingPDFView: PDFView {
         commentPopover?.close()
         let popover = NSPopover()
         popover.behavior = .transient
-        popover.contentViewController = CommentViewController(comment)
+        popover.contentViewController = CommentViewController(comment) { [weak self, weak popover] selection in
+            popover?.close()
+            // Erst nach dem Klick: Der Dialog ist modal.
+            DispatchQueue.main.async { self?.input?.editText(of: selection) }
+        }
         popover.show(relativeTo: convert(comment.bounds, from: page), of: self, preferredEdge: .maxY)
         commentPopover = popover
         return true
@@ -152,9 +170,16 @@ final class AnnotatingPDFView: PDFView {
         }
         let pagePoint = convert(viewPoint, to: page)
         guard let hit = page.previewAnnotation(at: pagePoint) else {
-            // Eine Anmerkung aus der Datei lässt sich nur auswählen (und löschen), nicht verschieben.
             if input?.selectSourceAnnotation(at: pagePoint, on: page) == true {
-                _ = showComment(at: viewPoint)
+                if event.clickCount == 2 {
+                    commentPopover?.close()
+                    input?.editTextOfSelectedAnnotation()
+                    return
+                }
+                pendingComment = viewPoint
+                if let source = input?.editableSelectedSourceAnnotation() {
+                    moving = (source.annotation, source.shown, page, pagePoint)
+                }
                 return
             }
             // Daneben geklickt: Auswahl aufheben, sonst normale Textauswahl.
@@ -164,34 +189,38 @@ final class AnnotatingPDFView: PDFView {
         }
         input?.selectAnnotation(hit.annotation.id)
         if event.clickCount == 2 {
-            input?.editText(of: hit.annotation)
+            commentPopover?.close()
+            input?.editTextOfSelectedAnnotation()
             return
         }
+        pendingComment = viewPoint
         moving = (hit.annotation, hit, page, convert(viewPoint, to: page))
     }
 
     /// Zeigt die Anmerkung während des Ziehens an der neuen Stelle.
     private func showMove(dx: CGFloat, dy: CGFloat) {
         guard let moving else { return }
-        moving.page.removeAnnotation(draftAnnotation ?? moving.preview)
+        // Ein Zittern der Hand beim Klicken ist noch kein Ziehen.
+        guard draftAnnotation != nil || hypot(dx, dy) * scaleFactor >= 3 else { return }
+        moving.page.removeAnnotation(draftAnnotation ?? moving.shown)
         let moved = PreviewAnnotation(moving.annotation.moved(dx: dx, dy: dy), isSelected: true)
         moving.page.addAnnotation(moved)
         draftAnnotation = moved
         annotationsChanged(on: moving.page)
     }
 
-    private func finishMove(dx: CGFloat, dy: CGFloat) {
-        guard let moving else { return }
+    /// Übernimmt die neue Stelle. `false` nach einem bloßen Klick, der nur auswählt.
+    private func finishMove(dx: CGFloat, dy: CGFloat) -> Bool {
+        guard let moving else { return false }
         self.moving = nil
-        if let draftAnnotation {
-            moving.page.removeAnnotation(draftAnnotation)
-            moving.page.addAnnotation(moving.preview)
-            self.draftAnnotation = nil
-            annotationsChanged(on: moving.page)
-        }
-        // Ein bloßer Klick wählt nur aus.
-        guard hypot(dx, dy) >= 0.5 else { return }
-        input?.change(moving.annotation.moved(dx: dx, dy: dy))
+        guard let draftAnnotation else { return false }
+        moving.page.removeAnnotation(draftAnnotation)
+        moving.page.addAnnotation(moving.shown)
+        self.draftAnnotation = nil
+        annotationsChanged(on: moving.page)
+        guard hypot(dx, dy) >= 0.5 else { return true }
+        input?.moveSelectedAnnotation(to: moving.annotation.moved(dx: dx, dy: dy))
+        return true
     }
 
     override func keyDown(with event: NSEvent) {

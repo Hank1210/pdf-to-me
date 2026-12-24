@@ -1,4 +1,5 @@
 import AppKit
+import DocKit
 
 /// Text einer Notiz oder eines Kommentars an einer Stelle der Seite, zum Lesen.
 struct AnnotationComment {
@@ -6,17 +7,21 @@ struct AnnotationComment {
     var text: String
     /// Fläche der Anmerkung in Seitenkoordinaten, daran zeigt das Fenster.
     var bounds: CGRect
+    /// Wohin „Bearbeiten“ führt; `nil`, wenn sich die Anmerkung nicht bearbeiten lässt.
+    var editTarget: AnnotationSelection?
 }
 
 /// Kleines Fenster mit dem Text eines Kommentars. Eigene Anzeige statt der Popups von PDFKit: Die zeigen auf
 /// kopierten Seiten oft keinen Text (ARCHITECTURE.md, 20.11.2026).
 final class CommentViewController: NSViewController {
     private let comment: AnnotationComment
+    private let edit: (AnnotationSelection) -> Void
     private static let width: CGFloat = 320
     private static let maxTextHeight: CGFloat = 320
 
-    init(_ comment: AnnotationComment) {
+    init(_ comment: AnnotationComment, edit: @escaping (AnnotationSelection) -> Void) {
         self.comment = comment
+        self.edit = edit
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -60,6 +65,16 @@ final class CommentViewController: NSViewController {
         scroll.widthAnchor.constraint(equalToConstant: Self.width).isActive = true
         scroll.heightAnchor.constraint(equalToConstant: height).isActive = true
         stack.addArrangedSubview(scroll)
+        if comment.editTarget != nil {
+            let button = NSButton(title: loc("Bearbeiten …", "Edit…"), target: self, action: #selector(editComment))
+            button.controlSize = .small
+            button.bezelStyle = .rounded
+            stack.addArrangedSubview(button)
+        }
         view = stack
+    }
+
+    @objc private func editComment() {
+        if let target = comment.editTarget { edit(target) }
     }
 }

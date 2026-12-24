@@ -555,10 +555,11 @@ extension DocumentWindowController {
     }
 
     func comment(at point: CGPoint, on page: PDFPage) -> AnnotationComment? {
-        // Eigene Notiz: ihr Text. Eigene Textboxen zeigen ihren Text ohnehin.
-        if let own = page.previewAnnotation(at: point) {
-            guard case let .note(_, text) = own.annotation.kind, !text.isEmpty else { return nil }
-            return AnnotationComment(author: nil, text: text, bounds: own.annotation.bounds)
+        // Eigene Anmerkung: Notiztext oder Kommentar. Eigene Textboxen zeigen ihren Text ohnehin.
+        if let own = page.previewAnnotation(at: point)?.annotation {
+            if case .textBox = own.kind { return nil }
+            guard let text = own.text, !text.isEmpty else { return nil }
+            return AnnotationComment(author: own.author, text: text, bounds: own.bounds, editTarget: .own(own.id))
         }
         // Aus der Datei: die oberste löschbare Anmerkung an der Stelle (keine Links, keine Formularfelder).
         let preview = model.working.preview
@@ -572,7 +573,9 @@ extension DocumentWindowController {
             // Eine Textbox zeigt ihren Text schon auf der Seite.
             guard !text.isEmpty, shown.type != "FreeText" else { return nil }
             let author = shown.userName.flatMap { $0.isEmpty ? nil : $0 }
-            return AnnotationComment(author: author, text: text, bounds: shown.bounds)
+            let editable = (try? model.working.editableSourceAnnotation(ref).get()) != nil
+            return AnnotationComment(author: author, text: text, bounds: shown.bounds,
+                                     editTarget: editable ? .source(ref) : nil)
         }
         return nil
     }
@@ -619,29 +622,89 @@ extension DocumentWindowController {
         }
     }
 
-    func change(_ annotation: PageAnnotation) {
-        pdfDocument?.perform(loc("Anmerkung verschieben", "Move Annotation")) { working in
-            try working.change { try $0.changeAnnotation(annotation) }
+    // MARK: Ändern
+
+    func editableSelectedSourceAnnotation() -> (annotation: PageAnnotation, shown: PDFAnnotation)? {
+        guard case let .source(ref) = model.selection, let shown = model.working.preview.shownAnnotation(ref),
+              let annotation = try? model.working.editableSourceAnnotation(ref).get()
+        else { return nil }
+        return (annotation, shown)
+    }
+
+    func moveSelectedAnnotation(to annotation: PageAnnotation) {
+        guard let selection = model.selection else { return }
+        apply(annotation, to: selection, name: loc("Anmerkung verschieben", "Move Annotation"))
+    }
+
+    func editTextOfSelectedAnnotation() {
+        if let selection = model.selection { editText(of: selection) }
+    }
+
+    func editText(of selection: AnnotationSelection) {
+        guard var edited = editableAnnotation(selection) else {
+            NSSound.beep()   // der Grund steht in der Leiste
+            return
+        }
+        // Vor dem Tippen fragen: Ein Abbruch soll keinen Text kosten.
+        if case .source = selection, !confirmReplacing() { return }
+        let title = switch edited.kind {
+        case .note: loc("Notiz", "Note")
+        case .textBox: loc("Textbox", "Text Box")
+        case .markup, .ink, .shape: loc("Kommentar", "Comment")
+        }
+        let old = edited.text ?? ""
+        guard let new = TextPrompt.ask(title: title, initial: old, confirm: loc("Übernehmen", "Apply"),
+                                       allowsEmpty: edited.allowsComment && !old.isEmpty),
+              new != old
+        else { return }
+        edited.text = new
+        apply(edited, to: selection, name: loc("Anmerkung bearbeiten", "Edit Annotation"))
+    }
+
+    /// Die Anmerkung zu einer Auswahl in bearbeitbarer Fassung.
+    private func editableAnnotation(_ selection: AnnotationSelection) -> PageAnnotation? {
+        switch selection {
+        case let .own(id):
+            model.working.plan.annotation(withID: id).map { $0.page.annotations[$0.index] }
+        case let .source(ref):
+            try? model.working.editableSourceAnnotation(ref).get()
         }
     }
 
-    func editText(of annotation: PageAnnotation) {
-        var edited = annotation
-        switch annotation.kind {
-        case let .note(point, text):
-            guard let new = TextPrompt.ask(title: loc("Notiz", "Note"), initial: text,
-                                           confirm: loc("Ändern", "Change")) else { return }
-            edited.kind = .note(at: point, text: new)
-        case let .textBox(rect, text, size):
-            guard let new = TextPrompt.ask(title: loc("Textbox", "Text Box"), initial: text,
-                                           confirm: loc("Ändern", "Change")) else { return }
-            edited.kind = .textBox(rect: rect, text: new, fontSize: size)
-        default:
-            return
+    /// Übernimmt eine geänderte Anmerkung. Eine aus der Datei wird dabei durch die eigene Fassung ersetzt und bleibt
+    /// ausgewählt.
+    private func apply(_ annotation: PageAnnotation, to selection: AnnotationSelection, name: String) {
+        switch selection {
+        case .own:
+            pdfDocument?.perform(name) { try $0.changeAnnotation(annotation) }
+        case let .source(ref):
+            guard confirmReplacing() else { return }
+            let wasSelected = model.selection == selection
+            pdfDocument?.perform(name) { try $0.replaceSourceAnnotation(ref, with: annotation) }
+            if wasSelected, model.working.plan.annotation(withID: annotation.id) != nil {
+                select(.own(annotation.id))
+            }
         }
-        pdfDocument?.perform(loc("Anmerkung bearbeiten", "Edit Annotation")) { working in
-            try working.change { try $0.changeAnnotation(edited) }
-        }
+    }
+
+    /// Weist beim ersten Mal darauf hin, dass sich das Aussehen ändern kann. `false` bei Abbruch.
+    private func confirmReplacing() -> Bool {
+        let key = "didExplainReplacingAnnotations"
+        guard !UserDefaults.standard.bool(forKey: key) else { return true }
+        let alert = NSAlert()
+        alert.messageText = loc("Anmerkung aus einem anderen Programm bearbeiten?",
+                                "Edit an annotation from another app?")
+        alert.informativeText = loc(
+            "PDF to me zeichnet sie dabei im eigenen Stil neu; sie kann danach etwas anders aussehen. Autor, "
+                + "Erstellungsdatum und Antworten bleiben erhalten. Ihre Originaldatei wird nicht verändert. "
+                + "Dieser Hinweis erscheint nur einmal.",
+            "PDF to me redraws it in its own style, so it may look slightly different. Author, creation date and "
+                + "replies are kept. Your original file is not changed. This message is shown only once.")
+        alert.addButton(withTitle: loc("Bearbeiten", "Edit"))
+        alert.addButton(withTitle: loc("Abbrechen", "Cancel"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return false }
+        UserDefaults.standard.set(true, forKey: key)
+        return true
     }
 
     func deleteSelectedAnnotation() {
@@ -649,19 +712,19 @@ extension DocumentWindowController {
         model.selection = nil
         pdfDocument?.perform(loc("Anmerkung löschen", "Delete Annotation")) { working in
             switch selection {
-            case let .own(id): try working.change { try $0.removeAnnotation(id) }
+            case let .own(id): try working.removeAnnotation(id)
             case let .source(ref): try working.removeSourceAnnotation(ref)
             }
         }
     }
 
     func recolorSelectedAnnotation(_ color: AnnotationColor) {
-        guard let id = model.selectedOwnAnnotation,
-              let (page, index) = model.working.plan.annotation(withID: id) else { return }
-        var recolored = page.annotations[index]
+        guard let selection = model.selection, var recolored = editableAnnotation(selection) else { return }
+        // Die Deckkraft einer Anmerkung aus einem anderen Programm bleibt.
+        let old = recolored.color
         recolored.color = color
-        pdfDocument?.perform(loc("Farbe ändern", "Change Color")) { working in
-            try working.change { try $0.changeAnnotation(recolored) }
-        }
+        recolored.color.alpha = old.alpha
+        guard recolored.color != old else { return }
+        apply(recolored, to: selection, name: loc("Farbe ändern", "Change Color"))
     }
 }
