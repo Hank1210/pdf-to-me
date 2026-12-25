@@ -25,8 +25,10 @@ public enum DocumentSearch {
 
     /// Sucht ohne Rücksicht auf Groß- und Kleinschreibung und Akzente. Leere Suchbegriffe ergeben nichts.
     public static func search(_ query: String, in document: PDFDocument) -> [PageMatches] {
-        let selections = selections(query, in: document)
+        results(selections(query, in: document), in: document)
+    }
 
+    static func results(_ selections: [PDFSelection], in document: PDFDocument) -> [PageMatches] {
         var byPage: [Int: [SearchMatch]] = [:]
         for (number, selection) in selections.prefix(maximumMatches).enumerated() {
             guard let page = selection.pages.first else { continue }

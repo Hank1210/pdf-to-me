@@ -15,6 +15,8 @@ public final class WorkingDocument {
 
     /// Suchbegriffe, deren Treffer geschwärzt wurden, mit den Schwärzungen dazu; nur im Arbeitsspeicher (`RedactionReview`).
     var redactedQueries: [(query: String, redactions: Set<Redaction.ID>)] = []
+    /// Seiten mit Scans, auf denen „Alle Treffer schwärzen“ jeden Treffer im Bild gefunden hat; nur im Arbeitsspeicher.
+    var locatedOnScans: [(query: String, page: PageRef.ID, redactions: Set<Redaction.ID>)] = []
 
     /// Wird nach jeder übernommenen Änderung aufgerufen.
     public var onChange: (() -> Void)?

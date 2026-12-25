@@ -78,8 +78,8 @@ final class DocumentViewModel {
         case .ink: loc("Auf der Seite zeichnen.", "Draw on the page.")
         case .rectangle, .ellipse, .textBox: loc("Auf der Seite aufziehen.", "Drag on the page.")
         case .redact:
-            loc("Text auswählen oder Rechteck aufziehen (über Text mit ⌥). Klick entfernt.",
-                "Select text or drag a rectangle (hold ⌥ over text). Click to remove.")
+            loc("Text auswählen oder Fläche aufziehen (⌥ über Text).",
+                "Select text or drag an area (⌥ over text).")
         }
     }
     /// Hinweis über der Seite, dass das Dokument ein Formular enthält; `nil`, wenn nicht oder nach dem Schließen.
@@ -209,7 +209,7 @@ final class DocumentViewModel {
 
     func search(_ query: String) {
         searchQuery = query
-        searchResults = DocumentSearch.search(query, in: document)
+        searchResults = working.search(query)
         selectedMatch = nil
         pdfView?.highlightedSelections = searchResults.flatMap { $0.matches.map(\.selection) }.map {
             $0.color = .findHighlightColor

@@ -167,7 +167,7 @@ public struct RedactionReview: Equatable {
             .filter { $0.count >= 3 && seen.insert(folded($0)).inserted }
     }
 
-    private static func folded(_ text: String) -> String {
+    static func folded(_ text: String) -> String {
         text.precomposedStringWithCompatibilityMapping
             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")

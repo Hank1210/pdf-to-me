@@ -88,7 +88,11 @@ extension WorkingDocument {
                 result.uncertainPages.append(position + 1)
                 rects += draft.fallback[job.page] ?? []
             }
-            items += rects.filter { !isRedacted([$0], on: ref) }.map { (Redaction(areas: [PageRect($0)]), job.page) }
+            let added = rects.filter { !isRedacted([$0], on: ref) }.map { Redaction(areas: [PageRect($0)]) }
+            items += added.map { ($0, job.page) }
+            if added.count == rects.count, result.uncertainPages.last != position + 1 {
+                locatedOnScans.append((RedactionReview.folded(draft.query), job.page, Set(added.map(\.id))))
+            }
         }
         result.added = items.count
         result.pagesWithoutText = draft.pagesWithoutText.compactMap { plan.position(of: $0) }.map { $0 + 1 }.sorted()
@@ -97,6 +101,24 @@ extension WorkingDocument {
         try change { try $0.addRedactions(items) }
         if !items.isEmpty { redactedQueries.append((draft.query, Set(items.map(\.redaction.id)))) }
         return result
+    }
+
+    /// Sucht im Dokument; schon geschwärzte Treffer fehlen. Im Zweifel bleibt ein Treffer in der Liste.
+    public func search(_ query: String) -> [PageMatches] {
+        let document = preview.document
+        let term = RedactionReview.folded(query.trimmingCharacters(in: .whitespacesAndNewlines))
+        // Auf Scans stimmt die Lage der Textebene nicht; dort zählt, ob „Alle Treffer schwärzen“ alle im Bild gefunden hat
+        // und diese Schwärzungen noch da sind.
+        let done = Set(locatedOnScans.filter { entry in
+            entry.query == term
+                && entry.redactions.isSubset(of: Set(plan.page(withID: entry.page)?.redactions.map(\.id) ?? []))
+        }.map(\.page))
+        let open = DocumentSearch.selections(query, in: document).filter { selection in
+            let scans = selection.pages.filter(\.showsScan)
+            guard !scans.isEmpty else { return !isRedacted(selection) }
+            return !selection.pages.allSatisfy { page in preview.pageID(of: page).map(done.contains) ?? false }
+        }
+        return DocumentSearch.results(open, in: document)
     }
 
     /// Ob eine Stelle schon ganz geschwärzt ist.

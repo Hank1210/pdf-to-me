@@ -61,10 +61,13 @@ final class RedactionMarkingTests: XCTestCase {
         let result = try await redactAll("Mustermann", in: document)
         XCTAssertEqual(result, RedactAllResult(added: 3, pagesWithoutText: [4]))
         XCTAssertEqual(document.plan.pages.map(\.redactions.count), [2, 0, 1, 0])
+        XCTAssertTrue(document.search("Mustermann").isEmpty, "Geschwärzte Treffer stehen nicht mehr in der Liste")
+        XCTAssertEqual(DocumentSearch.count(document.search("Erika")), 1)
         let again = try await redactAll("mustermann", in: document)
         XCTAssertEqual(again.added, 0, "Nichts wird doppelt geschwärzt")
         try document.undo()
         XCTAssertFalse(document.plan.hasRedactions, "Ein Undo-Schritt für alle")
+        XCTAssertEqual(DocumentSearch.count(document.search("Mustermann")), 3)
         let empty = try await redactAll("  ", in: document)
         XCTAssertEqual(empty.added, 0)
     }
@@ -96,6 +99,8 @@ final class RedactionMarkingTests: XCTestCase {
         let document = try open(searchable)
         let result = try await redactAll("Mustermann", in: document)
         XCTAssertEqual(result, RedactAllResult(added: 1, scannedPages: [1]))
+        XCTAssertTrue(document.search("mustermann").isEmpty)
+        XCTAssertEqual(DocumentSearch.count(document.search("Kunde")), 1)
         try await TextRecognitionRun.run(document.pendingRecognition, cache: document.recognitionCache)
         let url = try SavePipeline(writer: QPDFKitWriter()).save(
             document.plan, contents: document.contents, in: corpus.directory, baseName: "Redacted",
@@ -123,6 +128,7 @@ final class RedactionMarkingTests: XCTestCase {
         let document = try open(searchable)
         let result = try document.redactAll(document.redactAllDraft(matching: "Mustermann"), located: [:])
         XCTAssertEqual(result, RedactAllResult(added: 1, scannedPages: [1], uncertainPages: [1]))
+        XCTAssertEqual(DocumentSearch.count(document.search("Mustermann")), 1, "Unsichere Treffer bleiben in der Liste")
     }
 
     // MARK: Was übrig bleibt
