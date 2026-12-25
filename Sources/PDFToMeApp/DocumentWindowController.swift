@@ -10,12 +10,15 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
     private let model: DocumentViewModel
     private let pdfView = AnnotatingPDFView()
     private var annotationBar: NSView?
+    private var formBar: NSView?
+    private let formFiller: FormFiller
     private let splitViewController = NSSplitViewController()
     private var searchItem: NSSearchToolbarItem?
     private var pageObserver: NSObjectProtocol?
 
     init(document: PDFToMeDocument, working: WorkingDocument) {
         model = DocumentViewModel(working: working)
+        formFiller = FormFiller(pdfView: pdfView, model: model, document: document)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -35,11 +38,14 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         working.onChange = { [weak self] in
             self?.model.previewDidChange()
             self?.showAnnotationSelection()
+            self?.showForm()
         }
         model.onColorPicked = { [weak self] color in self?.recolorSelectedAnnotation(color) }
         model.onToolLeftSelection = { [weak self] in self?.selectAnnotation(nil) }
         model.pdfView = pdfView
         model.commands = self
+        document.formFiller = formFiller
+        showForm()
         shouldCascadeWindows = true
     }
 
@@ -61,6 +67,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         pdfView.displayDirection = .vertical
         pdfView.displaysPageBreaks = true
         pdfView.input = self
+        pdfView.form = formFiller
         pageObserver = NotificationCenter.default.addObserver(
             forName: .PDFViewPageChanged, object: pdfView, queue: .main
         ) { [weak self] _ in
@@ -85,12 +92,19 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         bar.isHidden = true
         bar.setContentHuggingPriority(.required, for: .vertical)
         annotationBar = bar
-        let stack = NSStackView(views: [bar, pdfView])
+        let formBar = NSHostingView(rootView: FormBar(model: model) { [weak self] in
+            self?.model.hideFormNotice()
+            self?.showForm()
+        })
+        formBar.setContentHuggingPriority(.required, for: .vertical)
+        self.formBar = formBar
+        let stack = NSStackView(views: [bar, formBar, pdfView])
         stack.orientation = .vertical
         stack.spacing = 0
         stack.alignment = .leading
         stack.distribution = .fill
         bar.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        formBar.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         pdfView.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         pdfView.setContentHuggingPriority(.defaultLow, for: .vertical)
         let content = NSViewController()
@@ -101,6 +115,12 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         splitViewController.addSplitViewItem(sidebarItem)
         splitViewController.addSplitViewItem(contentItem)
         splitViewController.splitView.autosaveName = "DocumentSplitView"
+    }
+
+    /// Nach einer neuen Vorschau: Felder hinterlegen und den Hinweis zeigen.
+    private func showForm() {
+        formFiller.previewDidChange()
+        formBar?.isHidden = model.formNotice == nil
     }
 
     // MARK: Werkzeugleiste
@@ -271,6 +291,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
 
     /// Druckt nur die gewählten Seiten in Dokumentreihenfolge (README: „selected pages“).
     func printPages(_ ids: [PageRef.ID]) {
+        formFiller.finishEditing()
         guard let window, let pdfDocument, let working = pdfDocument.working, !ids.isEmpty else { return }
         do {
             let selection = try working.plan.extracting(ids)
@@ -388,6 +409,8 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
     /// Führt `action` aus, sobald alle vorgemerkten Seiten erkannt sind; erkennt fehlende vorher (z. B. nach einem
     /// Neustart). Bei Abbruch oder Fehler entfällt `action`.
     private func afterRecognition(_ action: @escaping () -> Void) {
+        // Alles, was speichert, kommt hier vorbei: Eine laufende Eingabe gehört dazu.
+        formFiller.finishEditing()
         guard let working = pdfDocument?.working, recognitionTask == nil else {
             if recognitionTask != nil { NSSound.beep() }
             return
@@ -476,6 +499,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
 extension DocumentWindowController {
     /// Blendet die Anmerkungsleiste ein oder aus. Aus heißt: Maus und Trackpad verhalten sich wieder normal.
     func toggleAnnotationTools(_ sender: Any?) {
+        formFiller.finishEditing()
         model.annotating.toggle()
         if !model.annotating { selectAnnotation(nil) }
         annotationBar?.isHidden = !model.annotating

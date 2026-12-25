@@ -73,6 +73,15 @@ final class DocumentViewModel {
         case .rectangle, .ellipse, .textBox: loc("Auf der Seite aufziehen.", "Drag on the page.")
         }
     }
+    /// Hinweis über der Seite, dass das Dokument ein Formular enthält; `nil`, wenn nicht oder nach dem Schließen.
+    private(set) var formNotice: String?
+    private var hiddenFormNotice: String?
+
+    func hideFormNotice() {
+        hiddenFormNotice = formNotice
+        formNotice = nil
+    }
+
     /// Erhöht sich bei jeder neuen Vorschau, damit Miniaturen neu gezeichnet werden.
     private(set) var previewVersion = 0
     private(set) var pageIDs: [PageRef.ID] = []
@@ -113,9 +122,18 @@ final class DocumentViewModel {
             let index = pdfView?.document?.index(for: page) ?? -1
             return pageIDs.indices.contains(index) ? pageIDs[index] : nil
         }
+        // Bleibt die Anordnung gleich (Anmerkung, Formularfeld), genau dieselbe Scrollposition behalten: Der Weg über
+        // `currentDestination` verschiebt die Seite jedes Mal um ein paar Punkte.
+        let scrolled = pdfView?.documentView.map { ($0.frame.size, $0.enclosingScrollView?.contentView.bounds.origin) }
+        let oldIDs = pageIDs
         refreshFromPreview()
         pdfView?.document = document
-        if let destination, let destinationID, let index = pageIDs.firstIndex(of: destinationID),
+        pdfView?.layoutDocumentView()
+        if oldIDs == pageIDs, let (size, origin) = scrolled, let origin, let view = pdfView?.documentView,
+           view.frame.size == size, let scrollView = view.enclosingScrollView {
+            scrollView.contentView.scroll(to: origin)
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+        } else if let destination, let destinationID, let index = pageIDs.firstIndex(of: destinationID),
            let page = page(at: index) {
             pdfView?.go(to: PDFDestination(page: page, at: destination.point))
         } else if let currentID, let index = pageIDs.firstIndex(of: currentID) {
@@ -135,6 +153,8 @@ final class DocumentViewModel {
         recognizesText = plan.pages.map(\.recognizesText)
         outline = OutlineEntry.entries(of: document)
         selectedPages.formIntersection(pageIDs)
+        let notice = working.formNotice
+        formNotice = notice == hiddenFormNotice ? nil : notice
         previewVersion += 1
     }
 

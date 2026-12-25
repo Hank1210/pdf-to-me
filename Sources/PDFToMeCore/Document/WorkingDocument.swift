@@ -187,6 +187,18 @@ public final class WorkingDocument {
         plan.source(withID: source).flatMap { FormReader.info(source: $0, content: contents[source]) }
     }
 
+    /// Der Hinweis für die Leiste über der Seite, zusammengefasst für alle Quellen im Dokument; `nil` ohne Formular.
+    public var formNotice: String? {
+        let forms = plan.sourcesInUse.compactMap { form(of: $0.id) }
+        var usable = FormInfo()
+        for form in forms where !form.fields.isEmpty {
+            usable.fields += form.fields
+            usable.hasScripts = usable.hasScripts || form.hasScripts
+        }
+        let parts = [usable.notice, forms.first(where: \.isXFAOnly)?.notice].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
     /// Alle ausfüllbaren Stellen einer Seite, in der Reihenfolge der Datei.
     public func formFields(on page: PageRef.ID) -> [(ref: FormFieldRef, field: FormField, widget: FormField.Widget)] {
         guard let page = plan.page(withID: page), let form = form(of: page.source) else { return [] }

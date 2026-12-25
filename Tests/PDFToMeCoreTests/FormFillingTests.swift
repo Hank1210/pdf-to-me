@@ -154,6 +154,18 @@ final class FormFillingTests: XCTestCase {
         XCTAssertNotNil(info.notice)
     }
 
+    /// Der Hinweis fasst alle Quellen zusammen: Ein Formular mit Skripten genügt für den Zusatz.
+    func testNoticeCoversAllSources() throws {
+        let document = try document(form())
+        let plain = try XCTUnwrap(document.formNotice)
+        try document.insertFiles([SourceLoader.load(form(named: "Scripts", extraForm: "/CO [7 0 R]"))], at: 2)
+        let combined = try XCTUnwrap(document.formNotice)
+        XCTAssertTrue(combined.hasPrefix(plain))
+        XCTAssertGreaterThan(combined.count, plain.count)
+        try document.change { try $0.remove($0.pages.map(\.id).dropLast(2)) }
+        XCTAssertEqual(document.formNotice, combined)
+    }
+
     // MARK: Ausfüllen und Speichern
 
     /// Jede Art von Feld, mit Umlauten und anderen Schriften: Werte in Datei und Vorschau gleich, Original unverändert.

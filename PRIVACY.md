@@ -35,6 +35,12 @@ text of notes. PDF to me does not add your name to annotations. If you edit a co
 creation date stay in the file and the time of your edit is added. PDF to me also stores the details of its own annotations in the file, so that you can edit them again
 later.
 
+## Forms
+
+What you fill in is part of your changes. While a document has unsaved changes, the values are stored in the crash
+recovery data. They are never written to the log. When you save, they become part of the new file, and anyone who
+receives the file can read them. PDF to me does not run scripts in a form and does not send forms anywhere.
+
 ## Passwords
 
 Passwords for protected PDFs are kept in memory only while the document is open. They are never written to disk, not
@@ -44,7 +50,7 @@ in the crash recovery data, the log or the macOS Keychain.
 
 | What | Where | Contents |
 | --- | --- | --- |
-| Crash recovery | `~/Library/Application Support/PDF to me/Sessions/` | One file per document with unsaved changes: references to the source files (file name, a macOS bookmark, a checksum and the page count) and the list of your changes, including your annotations with their text and, for edited comments from other apps, author and dates. No pages or other content of the source files and no passwords. Readable only by your user account. Deleted when you save or close the document. |
+| Crash recovery | `~/Library/Application Support/PDF to me/Sessions/` | One file per document with unsaved changes: references to the source files (file name, a macOS bookmark, a checksum and the page count) and the list of your changes, including your annotations with their text and, for edited comments from other apps, author and dates, and the values you filled into form fields. No pages or other content of the source files and no passwords. Readable only by your user account. Deleted when you save or close the document. |
 | Diagnostic log | `~/Library/Logs/PDF-to-me/pdf-to-me.log` | What the app does and which errors occur, with technical IDs, page counts and timings. No document content, no file names and no passwords. At most about 4 MB, older entries are deleted automatically. Readable only by your user account. |
 | Settings | managed by macOS | Whether a one-time message was already shown, and window positions. No document content. |
 | Recent documents and open windows | managed by macOS | macOS keeps the list in "Open Recent" and in the start window, and reopens documents that were open when you quit the app, as for any document-based app. |

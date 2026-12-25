@@ -15,6 +15,12 @@ import PDFToMeCore
 final class PDFToMeDocument: NSDocument {
     private(set) var working: WorkingDocument?
 
+    /// Das Formularfeld, in das gerade getippt wird; seine Eingabe steht erst nach `finishEditing` im Plan.
+    weak var formFiller: FormFiller?
+
+    /// Auch eine noch nicht übernommene Eingabe zählt, damit beim Schließen und Beenden gefragt wird.
+    override var isDocumentEdited: Bool { super.isDocumentEdited || formFiller?.hasPendingInput == true }
+
     override class var autosavesInPlace: Bool { false }
 
     /// Ein wiederhergestellter Arbeitsstand nach einem Absturz.
@@ -57,6 +63,7 @@ final class PDFToMeDocument: NSDocument {
 
     /// Führt eine Änderung aus und legt dafür einen Undo-Schritt an. Fehler werden am Fenster angezeigt.
     func perform(_ actionName: String, _ body: (WorkingDocument) throws -> Void) {
+        formFiller?.finishEditing()
         guard let working else { return }
         let steps = working.plan.undoStack.count
         do {
@@ -98,6 +105,7 @@ final class PDFToMeDocument: NSDocument {
 
     override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?,
                            contextInfo: UnsafeMutableRawPointer?) {
+        formFiller?.finishEditing()
         let answer: (Bool) -> Void = { [self] shouldClose in
             Self.callBack(delegate, shouldCloseSelector, document: self, shouldClose, contextInfo)
         }
@@ -147,6 +155,7 @@ final class PDFToMeDocument: NSDocument {
 
     override func printOperation(withSettings printSettings: [NSPrintInfo.AttributeKey: Any]) throws
         -> NSPrintOperation {
+        formFiller?.finishEditing()
         guard let document = working?.preview.document else { throw CocoaError(.featureUnsupported) }
         let info = printInfo.copy() as? NSPrintInfo ?? printInfo
         info.dictionary().addEntries(from: printSettings)

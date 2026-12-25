@@ -31,6 +31,19 @@ protocol AnnotationInput: AnyObject {
     func deleteSelectedAnnotation()
 }
 
+/// Empfänger der Klicks auf Formularfelder; `FormFiller` trägt daraus Werte in den Plan ein.
+@MainActor
+protocol FormInput: AnyObject {
+    /// Das ausfüllbare Feld an einem Punkt der Seite.
+    func field(at point: CGPoint, on page: PDFPage) -> FormFieldRef?
+    /// Klick auf ein Feld: Eingabe beginnen, Kästchen umschalten oder Auswahl zeigen.
+    func click(_ ref: FormFieldRef)
+    /// Tabulator ohne laufende Eingabe. `false`, wenn das Dokument keine Textfelder hat.
+    func beginWithTab(backwards: Bool) -> Bool
+    /// Übernimmt eine laufende Eingabe.
+    func finishEditing()
+}
+
 /// `PDFView` mit Zeichenwerkzeugen. Ohne Anmerkungsmodus verhält sie sich wie eine normale `PDFView`.
 ///
 /// Gezeichnet wird in Seitenkoordinaten (`convert(_:to:)`); so stimmt das Ergebnis bei jeder Drehung und jedem
@@ -38,6 +51,7 @@ protocol AnnotationInput: AnyObject {
 /// die Anmerkung im Plan (ein Undo-Schritt).
 final class AnnotatingPDFView: PDFView {
     weak var input: AnnotationInput?
+    weak var form: FormInput?
 
     /// Standardgröße einer Textbox, wenn nur geklickt statt gezogen wurde, in Punkt der Anzeige.
     private static let defaultTextBox = CGSize(width: 200, height: 40)
@@ -54,19 +68,31 @@ final class AnnotatingPDFView: PDFView {
     private var pendingComment: CGPoint?
 
     private var commentPopover: NSPopover?
+    /// Der Klick galt einem Formularfeld; PDFKit bekommt auch Ziehen und Loslassen nicht zu sehen.
+    private var ignoresMouse = false
 
     // MARK: Maus
 
     override func mouseDown(with event: NSEvent) {
+        ignoresMouse = false
+        let location = convert(event.locationInWindow, from: nil)
+        // Vor dem Übernehmen bestimmen: Danach ist die Vorschau neu.
+        let clickedField = field(at: location)
+        form?.finishEditing()
         guard let tool = input?.activeTool else {
             // Lesen: Ein Klick auf einen Kommentar zeigt seinen Text.
-            if showComment(at: convert(event.locationInWindow, from: nil)) { return }
-            super.mouseDown(with: event)
+            if showComment(at: location) { return }
+            if let clickedField {
+                ignoresMouse = true
+                form?.click(clickedField)
+                return
+            }
+            passMouseDown(event)
             return
         }
         if let style = tool.markupStyle {
             // Normale Textauswahl; je nach macOS-Version endet sie schon in `super.mouseDown`.
-            super.mouseDown(with: event)
+            passMouseDown(event)
             if NSEvent.pressedMouseButtons & 1 == 0 { finishMarkup(style) }
             return
         }
@@ -75,7 +101,7 @@ final class AnnotatingPDFView: PDFView {
             return
         }
         guard tool.draws else {
-            super.mouseDown(with: event)
+            passMouseDown(event)
             return
         }
         let point = convert(event.locationInWindow, from: nil)
@@ -94,6 +120,7 @@ final class AnnotatingPDFView: PDFView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if ignoresMouse { return }
         if let moving {
             let point = convert(convert(event.locationInWindow, from: nil), to: moving.page)
             showMove(dx: point.x - moving.start.x, dy: point.y - moving.start.y)
@@ -113,6 +140,10 @@ final class AnnotatingPDFView: PDFView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if ignoresMouse {
+            ignoresMouse = false
+            return
+        }
         let commentPoint = pendingComment
         pendingComment = nil
         if let moving {
@@ -137,6 +168,32 @@ final class AnnotatingPDFView: PDFView {
         let annotation = makeAnnotation(final: true)
         resetDraft()
         if let annotation { input?.add(annotation, on: page) }
+    }
+
+    // MARK: Formularfelder
+
+    private func field(at viewPoint: CGPoint) -> FormFieldRef? {
+        guard let page = page(for: viewPoint, nearest: false) else { return nil }
+        return form?.field(at: convert(viewPoint, to: page), on: page)
+    }
+
+    /// Gibt den Klick an PDFKit weiter, außer auf Formularfelder: PDFKits eigene Eingabe landet nicht im Plan und ginge
+    /// beim Speichern verloren. Schaltflächen (z. B. „Nächste Seite“) dürfen beim Lesen wirken, aber nicht das
+    /// Formular leeren.
+    private func passMouseDown(_ event: NSEvent) {
+        let viewPoint = convert(event.locationInWindow, from: nil)
+        if let page = page(for: viewPoint, nearest: false) {
+            let point = convert(viewPoint, to: page)
+            let widget = page.annotations.last { $0.type == "Widget" && $0.shouldDisplay && $0.bounds.contains(point) }
+            if let widget {
+                let isButton = widget.widgetFieldType == .button && widget.widgetControlType == .pushButtonControl
+                if !isButton || widget.action is PDFActionResetForm || input?.activeTool != nil {
+                    ignoresMouse = true
+                    return
+                }
+            }
+        }
+        super.mouseDown(with: event)
     }
 
     // MARK: Kommentare lesen
@@ -184,7 +241,7 @@ final class AnnotatingPDFView: PDFView {
             }
             // Daneben geklickt: Auswahl aufheben, sonst normale Textauswahl.
             input?.selectAnnotation(nil)
-            super.mouseDown(with: event)
+            passMouseDown(event)
             return
         }
         input?.selectAnnotation(hit.annotation.id)
@@ -228,6 +285,12 @@ final class AnnotatingPDFView: PDFView {
         if input?.hasAnnotationSelection == true, [51, 117].contains(event.keyCode),
            event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty {
             input?.deleteSelectedAnnotation()
+            return
+        }
+        // Tabulator: ins erste Formularfeld statt in PDFKits eigene Eingabe.
+        if event.keyCode == 48, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+           input?.activeTool == nil,
+           form?.beginWithTab(backwards: event.modifierFlags.contains(.shift)) == true {
             return
         }
         super.keyDown(with: event)
