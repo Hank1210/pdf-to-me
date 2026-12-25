@@ -45,6 +45,10 @@ struct SignatureRendering {
               let bitmap = Self.render(signature.rect.cgRect, width: width, height: height, white: false, { context in
                   for annotation in annotations {
                       context.saveGState()
+                      // PDFKit erwartet die Koordinaten der Anzeige und rechnet selbst auf die Seite um.
+                      if let page = annotation.page {
+                          context.concatenate(page.transform(for: .mediaBox).inverted())
+                      }
                       annotation.draw(with: .mediaBox, in: context)
                       context.restoreGState()
                   }

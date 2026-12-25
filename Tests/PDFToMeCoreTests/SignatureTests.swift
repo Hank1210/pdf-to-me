@@ -337,8 +337,8 @@ final class SignatureTests: XCTestCase {
 
     // MARK: Verdeckt
 
-    private func widget(_ entries: String) throws -> WorkingDocument {
-        try document(page(rotate: 0, annotations: "4 0 R", objects: [
+    private func widget(_ entries: String, rotate: Int = 0) throws -> WorkingDocument {
+        try document(page(rotate: rotate, crop: rotate == 0 ? "[0 0 400 600]" : "[50 80 450 680]", annotations: "4 0 R", objects: [
             "<< /Type /Annot /Subtype /Widget /F 4 /T (x) /Rect [90 90 310 210] \(entries) >>",
         ], catalog: "/AcroForm << /Fields [4 0 R] /DA (/Helv 12 Tf 0 g) >>"))
     }
@@ -347,13 +347,15 @@ final class SignatureTests: XCTestCase {
         let rect = CGRect(x: 100, y: 100, width: 200, height: 100)
         for (entries, covered) in [("/FT /Sig", false), ("/FT /Tx", false), ("/FT /Tx /MK << /BC [0] >>", false),
                                    ("/FT /Tx /MK << /BG [1 1 1] >>", true), ("/FT /Tx /MK << /BG [0.8 0.9 1] >>", true)] {
-            let document = try widget(entries)
-            let page = try XCTUnwrap(document.preview.document.page(at: 0))
-            let id = document.plan.pages[0].id
-            XCTAssertEqual(document.isCovered(document.signature(try artwork(), at: rect, on: page), on: id), covered, entries)
-            // Daneben nie.
-            let beside = document.signature(try artwork(), at: rect.offsetBy(dx: 0, dy: 200), on: page)
-            XCTAssertFalse(document.isCovered(beside, on: id), entries)
+            for rotate in [0, 90, 180, 270] {
+                let document = try widget(entries, rotate: rotate)
+                let page = try XCTUnwrap(document.preview.document.page(at: 0))
+                let id = document.plan.pages[0].id
+                XCTAssertEqual(document.isCovered(document.signature(try artwork(), at: rect, on: page), on: id), covered, entries)
+                // Daneben nie.
+                let beside = document.signature(try artwork(), at: rect.offsetBy(dx: 0, dy: 200), on: page)
+                XCTAssertFalse(document.isCovered(beside, on: id), entries)
+            }
         }
     }
 }

@@ -17,7 +17,7 @@ public final class PreviewSignature: PDFAnnotation {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override public func draw(with box: PDFDisplayBox, in context: CGContext) {
-        signature.draw(in: context)
+        drawOnPage(box, in: context) { signature.draw(in: context) }
     }
 }
 

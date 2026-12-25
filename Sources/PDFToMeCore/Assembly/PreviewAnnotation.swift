@@ -27,14 +27,14 @@ public final class PreviewAnnotation: PDFAnnotation {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override public func draw(with box: PDFDisplayBox, in context: CGContext) {
-        AnnotationPDF.draw(annotation, in: context)
-        guard isSelected else { return }
-        context.saveGState()
-        context.setStrokeColor(CGColor(srgbRed: 0.1, green: 0.45, blue: 1, alpha: 1))
-        context.setLineWidth(1)
-        context.setLineDash(phase: 0, lengths: [4, 3])
-        context.stroke(annotation.bounds.insetBy(dx: -Self.selectionMargin, dy: -Self.selectionMargin))
-        context.restoreGState()
+        drawOnPage(box, in: context) {
+            AnnotationPDF.draw(annotation, in: context)
+            guard isSelected else { return }
+            context.setStrokeColor(CGColor(srgbRed: 0.1, green: 0.45, blue: 1, alpha: 1))
+            context.setLineWidth(1)
+            context.setLineDash(phase: 0, lengths: [4, 3])
+            context.stroke(annotation.bounds.insetBy(dx: -Self.selectionMargin, dy: -Self.selectionMargin))
+        }
     }
 }
 
@@ -50,12 +50,12 @@ public final class SelectionFrame: PDFAnnotation {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override public func draw(with box: PDFDisplayBox, in context: CGContext) {
-        context.saveGState()
-        context.setStrokeColor(CGColor(srgbRed: 0.1, green: 0.45, blue: 1, alpha: 1))
-        context.setLineWidth(1)
-        context.setLineDash(phase: 0, lengths: [4, 3])
-        context.stroke(bounds.insetBy(dx: 1, dy: 1))
-        context.restoreGState()
+        drawOnPage(box, in: context) {
+            context.setStrokeColor(CGColor(srgbRed: 0.1, green: 0.45, blue: 1, alpha: 1))
+            context.setLineWidth(1)
+            context.setLineDash(phase: 0, lengths: [4, 3])
+            context.stroke(bounds.insetBy(dx: 1, dy: 1))
+        }
     }
 }
 

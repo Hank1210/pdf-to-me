@@ -18,10 +18,10 @@ final class FilledField: PDFAnnotation {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func draw(with box: PDFDisplayBox, in context: CGContext) {
-        context.saveGState()
-        context.translateBy(x: bounds.minX, y: bounds.minY)
-        context.drawPDFPage(appearance)
-        context.restoreGState()
+        drawOnPage(box, in: context) {
+            context.translateBy(x: bounds.minX, y: bounds.minY)
+            context.drawPDFPage(appearance)
+        }
     }
 
     /// Die ausgefüllten Felder einer Quellseite mit ihrer Position in `/Annots`. Kästchen und Optionsfelder nicht: Ihr
@@ -57,9 +57,9 @@ public final class FieldHighlight: PDFAnnotation {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override public func draw(with box: PDFDisplayBox, in context: CGContext) {
-        context.saveGState()
-        context.setFillColor(CGColor(srgbRed: 0.2, green: 0.45, blue: 1, alpha: 0.13))
-        context.fill(bounds)
-        context.restoreGState()
+        drawOnPage(box, in: context) {
+            context.setFillColor(CGColor(srgbRed: 0.2, green: 0.45, blue: 1, alpha: 0.13))
+            context.fill(bounds)
+        }
     }
 }
