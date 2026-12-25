@@ -30,8 +30,8 @@ All notable user-facing changes to PDF to me are documented here. The format fol
 
 ### Fixed
 
-- Forms with fields that appear on several pages can be saved again. Version 1.1.0 refused to save them.
-- Forms that use the same field names can be merged and saved. Version 1.1.0 refused to save them.
+- Forms with fields that appear on several pages can now be saved. Version 1.1.0 refused to save them.
+- Forms that use the same field names can now be merged and saved. Version 1.1.0 refused to save them.
 
 ## [1.1.0] - 2026-11-19
 
