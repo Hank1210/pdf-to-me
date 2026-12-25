@@ -15,13 +15,14 @@ load anything from the web. Links in a PDF are opened by your default browser on
 - **No copies of your documents.** The app does not keep copies of your documents anywhere else.
 - **Failed checks.** If a new file fails the check before saving, it is not placed in the destination folder. It can
   remain in a temporary folder of macOS for diagnosis, which macOS cleans up automatically. If the file would contain
-  pages from a password-protected PDF without a password, it is deleted immediately.
+  pages from a password-protected PDF without a password, or if you redacted something, it is deleted immediately.
 
 ## Text recognition
 
 Text recognition runs on your Mac with Apple's Vision framework; nothing is sent anywhere. The recognized text is
 kept in memory only while the document is open and is written only into the new file when you save. It is not
-stored in the crash recovery data or in the log. After a crash, the marked pages are recognized again.
+stored in the crash recovery data or in the log. After a crash, the marked pages are recognized again. "Redact All
+Matches" uses the same recognition on your Mac to find the exact place of a word on scanned pages.
 
 ## Annotations
 
@@ -50,6 +51,22 @@ where on a page a signature was. After a crash, the app tells you which pages yo
 When you save, the signature becomes a fixed part of the page in the new file. Anyone who receives the file can see it
 and could copy the image. It is not a digital signature with a certificate.
 
+## Redaction
+
+Each page with a redaction is replaced by an image with black areas in the new file, and its text is recognized again
+from that image. The content under the black areas is not in the new file, and neither are the title, author and
+keywords of the original. Before the file is placed in the destination folder, the app checks that the areas are black
+and that nothing of the original content of these pages is left.
+
+- **Your original still contains everything.** Only share the new file.
+- **Check the result yourself.** The app only redacts what you mark. Before saving, it warns you if it finds the
+  redacted text elsewhere in the pages you save, but it cannot find other spellings or text in images it did not
+  recognize.
+- The crash recovery data contains only the position of redactions, never the text under them. Because it refers to
+  your original, the original is needed to continue.
+- Printing uses the redacted pages. For this, the app creates a temporary file and deletes it right away. macOS and
+  your printer may keep print jobs.
+
 ## Passwords
 
 Passwords for protected PDFs are kept in memory only while the document is open. They are never written to disk, not
@@ -59,7 +76,7 @@ in the crash recovery data, the log or the macOS Keychain.
 
 | What | Where | Contents |
 | --- | --- | --- |
-| Crash recovery | `~/Library/Application Support/PDF to me/Sessions/` | One file per document with unsaved changes: references to the source files (file name, a macOS bookmark, a checksum and the page count) and the list of your changes, including your annotations with their text and, for edited comments from other apps, author and dates, the values you filled into form fields, and the position of signatures. No pages or other content of the source files, no images of signatures and no passwords. Readable only by your user account. Deleted when you save or close the document. |
+| Crash recovery | `~/Library/Application Support/PDF to me/Sessions/` | One file per document with unsaved changes: references to the source files (file name, a macOS bookmark, a checksum and the page count) and the list of your changes, including your annotations with their text and, for edited comments from other apps, author and dates, the values you filled into form fields, and the position of signatures and redactions. No pages or other content of the source files, no images of signatures and no passwords. Readable only by your user account. Deleted when you save or close the document. |
 | Diagnostic log | `~/Library/Logs/PDF-to-me/pdf-to-me.log` | What the app does and which errors occur, with technical IDs, page counts and timings. No document content, no file names and no passwords. At most about 4 MB, older entries are deleted automatically. Readable only by your user account. |
 | Settings | managed by macOS | Whether a one-time message was already shown, and window positions. No document content. |
 | Recent documents and open windows | managed by macOS | macOS keeps the list in "Open Recent" and in the start window, and reopens documents that were open when you quit the app, as for any document-based app. |
