@@ -110,6 +110,8 @@ final class DocumentViewModel {
     private(set) var searchQuery = ""
     private(set) var searchResults: [PageMatches] = []
     var selectedMatch: Int?
+    /// Der Suchbegriff kommt vor, aber nur noch unter Schwärzungen.
+    private(set) var allMatchesRedacted = false
 
     init(working: WorkingDocument) {
         self.working = working
@@ -210,6 +212,8 @@ final class DocumentViewModel {
     func search(_ query: String) {
         searchQuery = query
         searchResults = working.search(query)
+        allMatchesRedacted = searchResults.isEmpty && working.plan.hasRedactions
+            && !DocumentSearch.search(query, in: document).isEmpty
         selectedMatch = nil
         pdfView?.highlightedSelections = searchResults.flatMap { $0.matches.map(\.selection) }.map {
             $0.color = .findHighlightColor

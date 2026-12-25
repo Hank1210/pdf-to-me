@@ -244,33 +244,67 @@ private struct SearchResultsList: View {
 
     var body: some View {
         if model.searchResults.isEmpty {
-            ContentUnavailableView.search(text: model.searchQuery)
+            if model.allMatchesRedacted {
+                ContentUnavailableView(loc("Alle Treffer sind geschwärzt", "All matches are redacted"),
+                                       systemImage: "rectangle.fill")
+            } else {
+                ContentUnavailableView.search(text: model.searchQuery)
+            }
         } else {
             VStack(spacing: 0) {
                 Text(summary)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(6)
-                Button(loc("Alle Treffer schwärzen", "Redact All Matches")) { model.commands?.redactAllMatches() }
+                Button(loc("Alle Treffer schwärzen", "Redact All Matches")) {
+                    // Erst nach dieser Aktualisierung: Ändert sich die Liste, während die Meldung aufgeht, stört das SwiftUI.
+                    DispatchQueue.main.async { model.commands?.redactAllMatches() }
+                }
                     .controlSize(.small)
                     .disabled(model.recognitionProgress != nil || model.isPlacingSignature)
                     .help(loc("Schwärzt den Suchbegriff im ganzen Dokument. Lässt sich widerrufen, bis Sie speichern.",
                               "Redacts the search term in the whole document. Can be undone until you save."))
                     .padding(.bottom, 6)
+                // Ohne `Section`: In der Seitenleiste sind das aufklappbare Gruppen. Sie blieben nach einer neuen Suche teils
+                // zu (Treffer fehlten), und das Entfernen daraus löste eine Ausnahme aus, nach der nichts mehr reagierte.
                 List(selection: $model.selectedMatch) {
-                    ForEach(model.searchResults) { page in
-                        Section(loc("Seite \(page.pageIndex + 1)", "Page \(page.pageIndex + 1)")) {
-                            ForEach(page.matches) { match in
-                                Text(match.snippet).lineLimit(2).font(.callout).tag(match.id)
-                            }
+                    ForEach(rows) { row in
+                        switch row {
+                        case let .page(index):
+                            Text(loc("Seite \(index + 1)", "Page \(index + 1)"))
+                                .font(.caption.bold())
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 4)
+                                .accessibilityAddTraits(.isHeader)
+                                .selectionDisabled()
+                        case let .match(match):
+                            Text(match.snippet).lineLimit(2).font(.callout).tag(match.id)
                         }
                     }
                 }
+                // Andere Treffer: neue Liste statt Abgleich.
+                .id("\(model.matchCount) \(model.searchQuery)")
                 .onChange(of: model.selectedMatch) { _, id in
                     if let id { model.show(matchID: id) }
                 }
             }
         }
+    }
+
+    private enum Row: Identifiable {
+        case page(Int)
+        case match(SearchMatch)
+
+        var id: String {
+            switch self {
+            case let .page(index): "page \(index)"
+            case let .match(match): "match \(match.id)"
+            }
+        }
+    }
+
+    private var rows: [Row] {
+        model.searchResults.flatMap { [Row.page($0.pageIndex)] + $0.matches.map(Row.match) }
     }
 
     private var summary: String {
