@@ -25,9 +25,7 @@ public enum DocumentSearch {
 
     /// Sucht ohne Rücksicht auf Groß- und Kleinschreibung und Akzente. Leere Suchbegriffe ergeben nichts.
     public static func search(_ query: String, in document: PDFDocument) -> [PageMatches] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-        let selections = document.findString(trimmed, withOptions: [.caseInsensitive, .diacriticInsensitive])
+        let selections = selections(query, in: document)
 
         var byPage: [Int: [SearchMatch]] = [:]
         for (number, selection) in selections.prefix(maximumMatches).enumerated() {
@@ -37,6 +35,13 @@ public enum DocumentSearch {
                 SearchMatch(id: number, pageIndex: pageIndex, selection: selection, snippet: snippet(for: selection)))
         }
         return byPage.keys.sorted().map { PageMatches(pageIndex: $0, matches: byPage[$0] ?? []) }
+    }
+
+    /// Alle Treffer ohne Obergrenze.
+    static func selections(_ query: String, in document: PDFDocument) -> [PDFSelection] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        return document.findString(trimmed, withOptions: [.caseInsensitive, .diacriticInsensitive])
     }
 
     /// Anzahl aller Treffer, auch über `maximumMatches` hinaus nicht mehr als gefunden.

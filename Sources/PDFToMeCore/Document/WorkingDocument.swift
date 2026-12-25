@@ -13,6 +13,9 @@ public final class WorkingDocument {
     /// Ergebnisse der Texterkennung dieses Dokuments, nur im Arbeitsspeicher.
     public let recognitionCache = TextRecognitionCache()
 
+    /// Suchbegriffe, deren Treffer geschwärzt wurden, mit den Schwärzungen dazu; nur im Arbeitsspeicher (`RedactionReview`).
+    var redactedQueries: [(query: String, redactions: Set<Redaction.ID>)] = []
+
     /// Wird nach jeder übernommenen Änderung aufgerufen.
     public var onChange: (() -> Void)?
 

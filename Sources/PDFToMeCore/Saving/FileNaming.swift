@@ -21,10 +21,31 @@ public enum FileNaming {
         "\(stem(of: fileName)) (\(loc("verkleinert", "reduced")))"
     }
 
+    /// Kennzeichnungen geschwärzter Dateien. Beim weiteren Bearbeiten bleiben sie stehen: Die Datei ist weiterhin
+    /// geschwärzt, z. B. `Vertrag (geschwärzt) (bearbeitet)`.
+    static let redactedMarkers = ["geschwärzt", "redacted", "geschwärzt, verkleinert", "redacted, reduced"]
+
+    /// Name ohne Endung für die geschwärzte Fassung, z. B. `Vertrag.pdf` → `Vertrag (geschwärzt)`. Eine vorhandene
+    /// Kennzeichnung wird ersetzt, nicht verdoppelt.
+    public static func redactedBaseName(forOriginal fileName: String, reduced: Bool = false) -> String {
+        let marker = loc("geschwärzt", "redacted") + (reduced ? ", " + loc("verkleinert", "reduced") : "")
+        return "\(withoutRedactedMarker(stem(of: fileName))) (\(marker))"
+    }
+
+    /// `stem` ohne Kennzeichnung als geschwärzt, für Namen, die selbst eine bekommen.
+    static func withoutRedactedMarker(_ stem: String) -> String {
+        withoutMarker(stem, redactedMarkers)
+    }
+
     /// Name ohne Endung und ohne eine vorhandene Kennzeichnung als bearbeitet oder verkleinert (samt Nummer).
     static func stem(of fileName: String) -> String {
-        let base = (fileName as NSString).deletingPathExtension
-        let markers = editedMarkers.joined(separator: "|")
+        withoutMarker((fileName as NSString).deletingPathExtension, editedMarkers)
+    }
+
+    private static func withoutMarker(_ base: String, _ markers: [String]) -> String {
+        // Dateinamen können Umlaute zerlegt enthalten („a“ und Trema).
+        let base = base.precomposedStringWithCanonicalMapping
+        let markers = markers.joined(separator: "|")
         let pattern = "^(.+) \\((?:\(markers))\\)(?: \\d+)?$"
         guard let regex = try? NSRegularExpression(pattern: pattern),
               let match = regex.firstMatch(in: base, range: NSRange(base.startIndex..., in: base)),

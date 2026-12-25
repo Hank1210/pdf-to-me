@@ -88,7 +88,8 @@ public enum Splitter {
                 let ids = plan.pages[(part.first - 1)...(part.last - 1)].map(\.id)
                 let partPlan = try plan.extracting(ids)
                 return try pipeline.save(
-                    partPlan, contents: contents, in: directory, baseName: "\(stem) (\(part.label))",
+                    partPlan, contents: contents, in: directory,
+                    baseName: baseName(stem: stem, label: part.label, redacted: partPlan.hasRedactions),
                     options: options)
             }
             return PartResult(part: part, result: result)
@@ -96,13 +97,18 @@ public enum Splitter {
     }
 
     /// Name ohne Endung für ausgewählte Seiten (Positionen ab 0): zusammenhängend wie beim Teilen `Vertrag (3–5)`,
-    /// sonst `Vertrag (Auszug)`.
-    public static func extractBaseName(stem: String, positions: [Int]) -> String {
+    /// sonst `Vertrag (Auszug)`. Mit Schwärzungen `Vertrag (3–5, geschwärzt)`.
+    public static func extractBaseName(stem: String, positions: [Int], redacted: Bool = false) -> String {
         let sorted = Set(positions).sorted()
         if let first = sorted.first, let last = sorted.last, last - first + 1 == sorted.count {
-            return "\(stem) (\(SplitPart(first: first + 1, last: last + 1).label))"
+            return baseName(stem: stem, label: SplitPart(first: first + 1, last: last + 1).label, redacted: redacted)
         }
-        return "\(stem) (\(loc("Auszug", "extract")))"
+        return baseName(stem: stem, label: loc("Auszug", "extract"), redacted: redacted)
+    }
+
+    private static func baseName(stem: String, label: String, redacted: Bool) -> String {
+        redacted ? "\(FileNaming.withoutRedactedMarker(stem)) (\(label), \(loc("geschwärzt", "redacted")))"
+            : "\(stem) (\(label))"
     }
 
     /// Name ohne Endung für die Teil-Dateien, z. B. `Vertrag (bearbeitet).pdf` → `Vertrag`.
