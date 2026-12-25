@@ -6,6 +6,33 @@ All notable user-facing changes to PDF to me are documented here. The format fol
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-25
+
+### Added
+
+- Annotations: highlight, underline or strike out text, and add notes, text boxes, freehand drawings, rectangles and
+  ellipses in six colors. Open the tools with the Annotate toolbar button or View › Annotation Tools. Annotations are
+  saved as standard PDF annotations. Your own annotations stay editable when you open the saved file again.
+- Comments from other apps: click a comment to read it. You can delete annotations from other apps together with their
+  replies, and move, recolor or edit the common kinds. Author and creation date are kept. If editing would lose
+  something, such as a fill or text formatting, the app tells you and only offers to delete the annotation.
+- Forms: fill in text fields, check boxes, radio buttons and choice lists by clicking them. The fields stay fillable in
+  the saved file, and the app tells you if required fields are still empty. Scripts in a form are not run.
+- Signatures: Edit › Add Signature…, or the toolbar button, places a drawn signature or a photo of one on the page. The
+  paper in a photo becomes transparent. The signature is an image that becomes a fixed part of the page in the saved
+  file, not a digital signature with a certificate. It is kept in memory only, until you quit the app.
+- The app warns you before you fill in or sign a digitally signed document, because the saved copy no longer has a
+  valid digital signature.
+
+### Changed
+
+- The check before saving now also covers annotations, form entries and signatures.
+
+### Fixed
+
+- Forms with fields that appear on several pages can be saved again. Version 1.1.0 refused to save them.
+- Forms that use the same field names can be merged and saved. Version 1.1.0 refused to save them.
+
 ## [1.1.0] - 2026-11-19
 
 ### Added
@@ -67,6 +94,7 @@ First public version.
 - Community build: ad hoc signed, not notarized, published as a zip file with a SHA-256 checksum.
 - German and English user interface.
 
-[Unreleased]: https://github.com/Hank1210/pdf-to-me/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Hank1210/pdf-to-me/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Hank1210/pdf-to-me/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Hank1210/pdf-to-me/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Hank1210/pdf-to-me/releases/tag/v1.0.0

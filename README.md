@@ -7,12 +7,13 @@
 <p align="center"><strong>Read. Annotate. Organize.</strong></p>
 
 A native macOS app for everyday work with PDFs. Read documents, rearrange their pages, merge several files into one
-or split one into several. Make scanned pages searchable and files smaller.
+or split one into several. Add annotations, fill in forms and place your signature. Make scanned pages searchable and
+files smaller.
 
 The app needs no account, no cloud storage and no subscription. Your documents stay on your Mac, and your original
 files are never changed.
 
-> **Status:** version 1.1.0 is available on [GitHub Releases](https://github.com/Hank1210/pdf-to-me/releases).
+> **Status:** version 1.2.0 is available on [GitHub Releases](https://github.com/Hank1210/pdf-to-me/releases).
 
 PDF to me is the sister app of [Scan to me](https://github.com/Hank1210/scan-to-me).
 
@@ -63,7 +64,23 @@ PDF to me is the sister app of [Scan to me](https://github.com/Hank1210/scan-to-
 
 ### Annotate
 
-Highlights, notes, drawings, form filling and signatures are planned for later versions. See [Roadmap](#roadmap).
+- **Highlight and comment.** Highlight, underline or strike out text, and add notes, text boxes, freehand drawings,
+  rectangles and ellipses. Open the tools with the toolbar button or View › Annotation Tools. Other PDF apps show your
+  annotations too, and you can still edit them after you open the saved file again.
+
+- **Comments from other apps.** Click a comment to read it. You can delete annotations from other apps together with
+  their replies, and edit the common kinds. If editing would lose something, such as text formatting, the app tells
+  you why and only offers to delete the annotation.
+
+- **Fill in forms.** Click a field to fill it in: text fields, check boxes, radio buttons and choice lists. The form
+  stays fillable in the saved file. Scripts in a form are not run, so automatic calculations and checks do not happen.
+
+- **Sign.** Edit › Add Signature… places a drawn signature or a photo of one on the page. The paper in a photo becomes
+  transparent. Click a placed signature to remove it again; in the saved file it is a fixed part of the page. It is an
+  image, not a digital signature with a certificate.
+
+- **Digitally signed documents.** The app warns you before you fill them in or sign them, because the saved copy no
+  longer has a valid digital signature.
 
 ### Safe saving
 
@@ -71,11 +88,12 @@ Highlights, notes, drawings, form filling and signatures are planned for later v
 
 - **Nothing is overwritten.** If a name is taken, the app adds a number: `Contract (edited) 2.pdf`.
 
-- **Every file is checked before it is saved.** The app reopens the new file and verifies the page count, the text
-  and the links. If the check fails, the file is not saved and you see why.
+- **Every file is checked before it is saved.** The app reopens the new file and verifies the page count, the text,
+  the links and your changes. If the check fails, the file is not saved and you see why.
 
-- **Unsaved work survives a crash.** After a restart the app restores your changes. If a source file can no
-  longer be found or was changed in the meantime, it tells you.
+- **Unsaved work survives a crash.** After a restart the app restores your changes, except signatures, which it never
+  stores on disk; it tells you which pages to sign again. If a source file can no longer be found or was changed in the
+  meantime, it tells you.
 
 ### Languages
 
@@ -83,19 +101,18 @@ German and English user interface.
 
 ## Roadmap
 
-Planned after version 1, roughly in this order:
+Planned next, roughly in this order:
 
-1. Highlights, notes, drawings and text boxes; filling in PDF forms; signatures as an image
-2. Editing existing text and replacing images in a limited way; true redaction that removes the content; version
+1. Editing existing text and replacing images in a limited way; true redaction that removes the content; version
    history
-3. Optional AI help: split suggestions, file names, questions about a document
+2. Optional AI help: split suggestions, file names, questions about a document
 
 ## What PDF to me does not do
 
 PDF to me covers everyday tasks. For these you still need a specialized tool such as Adobe Acrobat:
 
 - digital signatures with certificates and time stamps
-- XFA forms
+- XFA forms, and forms that depend on scripts
 - PDF/A conformance checks
 - converting PDFs to Word or other Office formats
 - editing paragraphs with text reflow
@@ -140,7 +157,10 @@ There is no automatic updater. New versions are published on GitHub Releases; ch
   new file.
 
 - **No copies of your documents.** The data for crash recovery contains references to your files and the list of
-  your changes, not the content of your documents.
+  your changes, not the content of your documents. Your changes include the text of notes and what you fill into forms.
+  Only your user account can read this data, and it is deleted when you save or close the document.
+
+- **Signatures** are kept in memory only, until you quit the app.
 
 - **Passwords** for protected PDFs are kept in memory only and never written to disk.
 

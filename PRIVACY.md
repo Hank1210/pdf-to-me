@@ -32,8 +32,8 @@ there as well. None of this is ever written to the log.
 
 When you save, annotations become part of the new file. Anyone who receives the file can read them, including the
 text of notes. PDF to me does not add your name to annotations. If you edit a comment from another app, its author and
-creation date stay in the file and the time of your edit is added. PDF to me also stores the details of its own annotations in the file, so that you can edit them again
-later.
+creation date stay in the file and the time of your edit is added. PDF to me also stores the details of its own
+annotations in the file, so that you can edit them again later.
 
 ## Forms
 
