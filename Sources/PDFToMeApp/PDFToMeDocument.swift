@@ -76,8 +76,16 @@ final class PDFToMeDocument: NSDocument {
     }
 
     private func registerUndoStep(_ name: String) {
-        undoManager?.registerUndo(withTarget: self) { $0.step(name, undo: true) }
-        undoManager?.setActionName(name)
+        guard let undoManager else { return }
+        // Eigene Gruppe, die sofort schließt: AppKit zählt die Änderung sonst erst am Ende des Ereignisses. Wer mitten in
+        // einer Eingabe schließt oder beendet, würde nicht gefragt, und die Eingabe ginge verloren.
+        let groupsByEvent = undoManager.groupsByEvent
+        undoManager.groupsByEvent = false
+        undoManager.beginUndoGrouping()
+        undoManager.registerUndo(withTarget: self) { $0.step(name, undo: true) }
+        undoManager.setActionName(name)
+        undoManager.endUndoGrouping()
+        undoManager.groupsByEvent = groupsByEvent
     }
 
     private func step(_ name: String, undo: Bool) {
