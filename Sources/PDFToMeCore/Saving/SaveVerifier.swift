@@ -27,6 +27,8 @@ public enum VerificationFailure: Error, Equatable, Sendable {
 
     /// Antworten auf eine bearbeitete Anmerkung zeigen nicht mehr auf sie.
     case repliesDetached(page: Int, count: Int)
+    /// Eingaben in Formularfelder fehlen in der Datei oder weichen ab.
+    case formValuesMissing(page: Int, count: Int)
 
     /// Fester Name für das Protokoll, ohne Daten (Formularfeldnamen könnten Inhalt sein).
     var logName: StaticString {
@@ -45,6 +47,7 @@ public enum VerificationFailure: Error, Equatable, Sendable {
         case .staleAnnotations: "staleAnnotations"
         case .removedAnnotationsPresent: "removedAnnotationsPresent"
         case .repliesDetached: "repliesDetached"
+        case .formValuesMissing: "formValuesMissing"
         }
     }
 
@@ -90,6 +93,9 @@ public enum VerificationFailure: Error, Equatable, Sendable {
         case let .repliesDetached(page, count):
             loc("Auf Seite \(page) sind \(count) Antworten nicht mehr mit ihrem Kommentar verbunden.",
                 "On page \(page), \(count) replies are no longer linked to their comment.")
+        case let .formValuesMissing(page, count):
+            loc("Auf Seite \(page) fehlen \(count) Eingaben in Formularfeldern.",
+                "On page \(page), \(count) form field entries are missing.")
         }
     }
 }
@@ -98,9 +104,16 @@ public enum VerificationFailure: Error, Equatable, Sendable {
 public enum SaveWarning: Equatable, Sendable {
     /// Die neue Datei ist deutlich größer als ihre Quellen zusammen.
     case unexpectedlyLarge(bytes: Int64, sourceBytes: Int64)
+    /// Pflichtfelder eines ausgefüllten Formulars sind noch leer.
+    case requiredFieldsEmpty(count: Int)
 
     public var message: String {
         switch self {
+        case let .requiredFieldsEmpty(count):
+            return count == 1
+                ? loc("Ein Pflichtfeld im Formular ist noch leer.", "One required field in the form is still empty.")
+                : loc("\(count) Pflichtfelder im Formular sind noch leer.",
+                      "\(count) required fields in the form are still empty.")
         case let .unexpectedlyLarge(bytes, sourceBytes):
             let formatter = ByteCountFormatter()
             let size = formatter.string(fromByteCount: bytes)
@@ -209,6 +222,12 @@ public enum SaveVerifier {
             let detached = detachedReplies(ref, info: info, written: entries)
             if detached > 0 { failures.append(.repliesDetached(page: index + 1, count: detached)) }
         }
+        // Eingaben in Formularfelder: Jede Stelle eines ausgefüllten Felds hat in der Datei den eingetragenen Wert.
+        for (index, ref) in plan.pages.enumerated() {
+            guard let page = written.page(at: index)?.pageRef else { continue }
+            let missing = missingFormValues(ref, plan: plan, contents: contents, written: page)
+            if missing > 0 { failures.append(.formValuesMissing(page: index + 1, count: missing)) }
+        }
         for index in 0..<reference.pageCount {
             guard let original = reference.page(at: index), let copy = written.page(at: index) else { continue }
             let expectedLinks = links(on: original), actualLinks = links(on: copy)
@@ -216,7 +235,8 @@ public enum SaveVerifier {
                 failures.append(.linksMissing(page: index + 1, expected: expectedLinks, actual: actualLinks))
             }
             let expectedFields = fieldNames(on: original), actualFields = fieldNames(on: copy)
-            if !Set(expectedFields).isSubset(of: Set(actualFields)) {
+            // Gleichnamige Felder verschiedener Quellen benennt qpdf um; je Name muss die Anzahl stimmen.
+            if !contains(actualFields, expectedFields) {
                 failures.append(.formFieldsMissing(page: index + 1, expected: expectedFields, actual: actualFields))
             }
         }
@@ -224,8 +244,8 @@ public enum SaveVerifier {
         if actualOutline < expectedOutline {
             failures.append(.outlineMissing(expected: expectedOutline, actual: actualOutline))
         }
-        let missingFields = fillableFields(expectedIn: plan, contents: contents, reference: reference)
-            .subtracting(FormFields.names(at: url, password: password))
+        let missingFields = unregisteredFields(in: written, plan: plan, contents: contents, reference: reference,
+                                               registered: FormFields.names(at: url, password: password))
         if !missingFields.isEmpty {
             failures.append(.formFieldsNotFillable(missing: missingFields.sorted()))
         }
@@ -246,10 +266,11 @@ public enum SaveVerifier {
         return documents
     }
 
-    /// Felder, die in einer Quelle im Formularverzeichnis stehen und deren Widget auf einer übernommenen Seite liegt.
+    /// Felder, die in ihrer Quelle ausfüllbar waren, in der geschriebenen Datei aber nicht im Formularverzeichnis stehen.
     /// Widgets aus Quellen ohne Formularverzeichnis waren schon dort nicht ausfüllbar und zählen nicht.
-    static func fillableFields(
-        expectedIn plan: DocumentPlan, contents: SourceContents, reference: PDFDocument
+    static func unregisteredFields(
+        in written: PDFDocument, plan: DocumentPlan, contents: SourceContents, reference: PDFDocument,
+        registered present: Set<String>
     ) -> Set<String> {
         var registered: [SourceFile.ID: Set<String>] = [:]
         for source in plan.sourcesInUse {
@@ -258,20 +279,84 @@ public enum SaveVerifier {
             }
             registered[source.id] = FormFields.names(in: cgDocument)
         }
-        var expected = Set<String>()
+        var missing = Set<String>()
         for (index, ref) in plan.pages.enumerated() {
             guard let fields = registered[ref.source], !fields.isEmpty, let page = reference.page(at: index) else {
                 continue
             }
-            expected.formUnion(fieldNames(on: page).filter(fields.contains))
+            // Verglichen wird mit dem Namen, den das Feld in der neuen Datei hat.
+            let expected = Set(fieldNames(on: page).filter(fields.contains).map(baseName))
+            let actual = written.page(at: index).map(fieldNames) ?? []
+            missing.formUnion(actual.filter { expected.contains(baseName($0)) && !present.contains($0) })
         }
-        return expected
+        return missing
+    }
+
+    /// Feldname ohne die Zusätze (`+1`), mit denen qpdf gleichnamige Felder verschiedener Quellen unterscheidet.
+    private static func baseName(_ name: String) -> String {
+        name.split(separator: ".", omittingEmptySubsequences: false)
+            .map { $0.replacingOccurrences(of: #"\+\d+$"#, with: "", options: .regularExpression) }
+            .joined(separator: ".")
+    }
+
+    /// Ob jeder erwartete Feldname mindestens so oft vorkommt wie erwartet.
+    private static func contains(_ actual: [String], _ expected: [String]) -> Bool {
+        let counts = Dictionary(actual.map { (baseName($0), 1) }, uniquingKeysWith: +)
+        return Dictionary(expected.map { (baseName($0), 1) }, uniquingKeysWith: +)
+            .allSatisfy { (counts[$0.key] ?? 0) >= $0.value }
+    }
+
+    /// Wie viele Stellen ausgefüllter Felder auf einer geschriebenen Seite nicht den eingetragenen Wert haben. Erkannt
+    /// werden sie an ihrer Lage: Beim Zusammenführen kann qpdf gleichnamige Felder umbenennen.
+    static func missingFormValues(_ page: PageRef, plan: DocumentPlan, contents: SourceContents,
+                                  written: CGPDFPage) -> Int {
+        guard let source = plan.source(of: page), !source.formValues.isEmpty else { return 0 }
+        guard let form = FormReader.info(source: source, content: contents[source.id]) else {
+            return source.formValues.count
+        }
+        let actual = FormReader.fields(on: written)
+        var missing = 0
+        for (name, value) in source.formValues {
+            guard let field = form.field(named: name) else {
+                missing += 1
+                continue
+            }
+            for widget in field.widgets where widget.page == page.index {
+                var expected = value
+                if case let .state(state) = value { expected = .state(widget.onState == state ? state : nil) }
+                let found = actual.contains { candidate in
+                    guard let place = candidate.widgets.first else { return false }
+                    return abs(place.rect.minX - widget.rect.minX) < 0.1 && abs(place.rect.minY - widget.rect.minY) < 0.1
+                        && abs(place.rect.maxX - widget.rect.maxX) < 0.1 && abs(place.rect.maxY - widget.rect.maxY) < 0.1
+                        && candidate.value == expected
+                }
+                if !found { missing += 1 }
+            }
+        }
+        return missing
+    }
+
+    /// Leere Pflichtfelder auf den Seiten des Plans, nur in Formularen, in die etwas eingetragen wurde.
+    static func emptyRequiredFields(_ plan: DocumentPlan, contents: SourceContents) -> Int {
+        plan.sourcesInUse.filter { !$0.formValues.isEmpty }.reduce(0) { total, source in
+            let pages = Set(plan.pages.filter { $0.source == source.id }.map(\.index))
+            let fields = FormReader.info(source: source, content: contents[source.id])?.fields ?? []
+            return total + fields.filter { field in
+                field.isRequired && field.widgets.contains { pages.contains($0.page) }
+                    && (source.formValues[field.name] ?? field.value).isEmpty
+            }.count
+        }
     }
 
     /// Hinweise, die das Speichern nicht verhindern.
     public static func warnings(
-        of url: URL, plan: DocumentPlan, slack: Int64 = sizeWarningSlack
+        of url: URL, plan: DocumentPlan, contents: SourceContents = [:], slack: Int64 = sizeWarningSlack
     ) -> [SaveWarning] {
+        let empty = emptyRequiredFields(plan, contents: contents)
+        return (empty > 0 ? [.requiredFieldsEmpty(count: empty)] : []) + sizeWarnings(of: url, plan: plan, slack: slack)
+    }
+
+    private static func sizeWarnings(of url: URL, plan: DocumentPlan, slack: Int64) -> [SaveWarning] {
         guard let bytes = fileSize(url) else { return [] }
         let usedSources = Set(plan.pages.map(\.source))
         let sourceBytes = plan.sources.filter { usedSources.contains($0.id) }

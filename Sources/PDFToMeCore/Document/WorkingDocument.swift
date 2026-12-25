@@ -180,6 +180,65 @@ public final class WorkingDocument {
         return SourceAnnotations.info(source: source, content: contents[page.source], pageIndex: page.index)
     }
 
+    // MARK: Formulare
+
+    /// Das Formular einer Quelle, `nil` ohne lesbare PDF.
+    public func form(of source: SourceFile.ID) -> FormInfo? {
+        plan.source(withID: source).flatMap { FormReader.info(source: $0, content: contents[source]) }
+    }
+
+    /// Alle ausfüllbaren Stellen einer Seite, in der Reihenfolge der Datei.
+    public func formFields(on page: PageRef.ID) -> [(ref: FormFieldRef, field: FormField, widget: FormField.Widget)] {
+        guard let page = plan.page(withID: page), let form = form(of: page.source) else { return [] }
+        return form.fields.flatMap { field in
+            field.widgets.filter { $0.page == page.index }.map {
+                (FormFieldRef(page: page.id, index: $0.index), field, $0)
+            }
+        }.sorted { $0.ref.index < $1.ref.index }
+    }
+
+    public func formField(_ ref: FormFieldRef) -> (field: FormField, widget: FormField.Widget)? {
+        formFields(on: ref.page).first { $0.ref == ref }.map { ($0.field, $0.widget) }
+    }
+
+    /// Der aktuelle Wert: der eingetragene, sonst der aus der Datei.
+    public func value(of ref: FormFieldRef) -> FormValue? {
+        guard let (field, _) = formField(ref), let page = plan.page(withID: ref.page) else { return nil }
+        return plan.source(of: page)?.formValues[field.name] ?? field.value
+    }
+
+    /// Füllt ein Feld aus, als ein Undo-Schritt. Alle gleichnamigen Stellen derselben Datei bekommen den Wert.
+    public func fill(_ ref: FormFieldRef, with value: FormValue) throws {
+        guard let (field, _) = formField(ref), let page = plan.page(withID: ref.page) else {
+            throw FormError.unknownField
+        }
+        guard field.accepts(value) else { throw FormError.invalidValue }
+        // Wieder wie in der Datei: nichts eintragen.
+        try change { try $0.setFormValue(value == field.value ? nil : value, field: field.name, of: page.source) }
+    }
+
+    /// Klick auf ein Kästchen oder Optionsfeld. Der Wert danach; `nil`, wenn der Klick nichts ändert.
+    public func toggledValue(of ref: FormFieldRef) -> FormValue? {
+        guard let (field, widget) = formField(ref), case let .state(state) = value(of: ref) else { return nil }
+        guard state == widget.onState else { return .state(widget.onState) }
+        if case .radio(canBeOff: false) = field.kind { return nil }
+        return .state(nil)
+    }
+
+    /// Die nächste Stelle, in die man tippen kann (Tabulator), über Seiten hinweg und am Ende wieder von vorn. Ohne
+    /// `ref` die erste auf oder nach Seite `page`.
+    public func nextTextField(after ref: FormFieldRef?, backwards: Bool = false, page: Int = 0) -> FormFieldRef? {
+        let all = plan.pages.enumerated().flatMap { position, page in
+            formFields(on: page.id).filter { $0.field.acceptsText }.map { (position: position, ref: $0.ref) }
+        }
+        guard !all.isEmpty else { return nil }
+        guard let ref, let current = all.firstIndex(where: { $0.ref == ref }) else {
+            return backwards ? (all.last { $0.position <= page } ?? all[all.count - 1]).ref
+                : (all.first { $0.position >= page } ?? all[0]).ref
+        }
+        return all[(current + (backwards ? all.count - 1 : 1)) % all.count].ref
+    }
+
     public func undo() throws { try change { try $0.undo() } }
     public func redo() throws { try change { try $0.redo() } }
 

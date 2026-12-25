@@ -2,7 +2,7 @@ import Foundation
 
 /// Eine Quelldatei eines Dokuments. Sie wird nur gelesen, nie verändert.
 ///
-/// Gespeichert werden nur Verweise (Bookmark, Prüfsumme, Name), nie der Inhalt. Das Passwort einer verschlüsselten
+/// Gespeichert werden nur Verweise (Bookmark, Prüfsumme, Name) und eigene Eingaben in Formularfelder, nie der Inhalt. Das Passwort einer verschlüsselten
 /// PDF liegt nur im Speicher: Es wird nicht kodiert und erscheint in keiner Textdarstellung.
 public struct SourceFile: Identifiable, Hashable, Sendable {
     /// Art der Quelle. Ein Bild wird erst beim Anzeigen und Speichern zu einer Seite.
@@ -23,6 +23,8 @@ public struct SourceFile: Identifiable, Hashable, Sendable {
     public var pageCount: Int
     /// Nur im Speicher, nie persistiert, nie protokolliert.
     public var password: String?
+    /// In Formularfelder eingetragene Werte, nach vollem Feldnamen. Nur was von der Datei abweicht.
+    public var formValues: [String: FormValue]
 
     public init(
         id: UUID = UUID(),
@@ -31,7 +33,8 @@ public struct SourceFile: Identifiable, Hashable, Sendable {
         bookmark: Data,
         sha256: String,
         pageCount: Int,
-        password: String? = nil
+        password: String? = nil,
+        formValues: [String: FormValue] = [:]
     ) {
         self.id = id
         self.kind = kind
@@ -40,6 +43,7 @@ public struct SourceFile: Identifiable, Hashable, Sendable {
         self.sha256 = sha256
         self.pageCount = pageCount
         self.password = password
+        self.formValues = formValues
     }
 }
 
@@ -48,7 +52,7 @@ public struct SourceFile: Identifiable, Hashable, Sendable {
 extension SourceFile: Codable {
     // `password` fehlt bewusst: Es darf nie in eine Sitzungsdatei gelangen.
     private enum CodingKeys: String, CodingKey {
-        case id, kind, displayName, bookmark, sha256, pageCount
+        case id, kind, displayName, bookmark, sha256, pageCount, formValues
     }
 
     public init(from decoder: Decoder) throws {
@@ -60,7 +64,9 @@ extension SourceFile: Codable {
             bookmark: try container.decode(Data.self, forKey: .bookmark),
             sha256: try container.decode(String.self, forKey: .sha256),
             pageCount: try container.decode(Int.self, forKey: .pageCount),
-            password: nil)
+            password: nil,
+            // Fehlt in Sitzungen von Version 1.1 und älter.
+            formValues: try container.decodeIfPresent([String: FormValue].self, forKey: .formValues) ?? [:])
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -71,12 +77,15 @@ extension SourceFile: Codable {
         try container.encode(bookmark, forKey: .bookmark)
         try container.encode(sha256, forKey: .sha256)
         try container.encode(pageCount, forKey: .pageCount)
+        // Leer weglassen: Sitzungen ohne ausgefülltes Formular bleiben für ältere Versionen lesbar.
+        if !formValues.isEmpty { try container.encode(formValues, forKey: .formValues) }
     }
 }
 
 // MARK: - Textdarstellung ohne Passwort
 
-// `print`, `dump`, String-Interpolation und der Debugger zeigen nur, ob ein Passwort gesetzt ist.
+// `print`, `dump`, String-Interpolation und der Debugger zeigen nur, ob ein Passwort gesetzt ist, und nie Eingaben in
+// Formularfelder.
 extension SourceFile: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public var description: String {
         "SourceFile(id: \(id), kind: \(kind.rawValue), displayName: \(displayName), pageCount: \(pageCount), "

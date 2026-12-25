@@ -65,6 +65,29 @@ void qk_annotate_last_page(QKComposer *composer, int annotation, int replaces);
 /// Lässt auf der zuletzt hinzugefügten Seite die Anmerkung an Position `index` von `/Annots` der Quellseite weg.
 void qk_drop_annotation_of_last_page(QKComposer *composer, int index);
 
+// Formularfelder. Ein Feld wird über eines seiner Widgets angesprochen: Position `index` in /Annots der Quellseite
+// `page` (ab 0). Geändert wird nur die Kopie der Quelle im Speicher, vor `qk_write`; alle Seiten des Felds bekommen
+// den Wert.
+
+/// Setzt den Wert eines Text- oder Auswahlfelds (UTF-8). `as_array` ≠ 0 schreibt eine Liste (Mehrfachauswahl).
+QKStatus qk_set_field_text(QKComposer *composer, int source, int page, int index, const char *const *values,
+                           int count, int as_array, char *error, size_t error_length);
+
+/// Schaltet ein Kästchen oder Optionsfeld an oder aus und setzt den Wert des Felds entsprechend. Bei mehreren Widgets
+/// zuerst alle ausgeschalteten, dann die eingeschalteten aufrufen: Der letzte Aufruf bestimmt den Wert.
+QKStatus qk_set_button(QKComposer *composer, int source, int page, int index, int on, char *error,
+                       size_t error_length);
+
+/// Ersetzt das Erscheinungsbild eines Widgets durch die erste Seite einer PDF (MediaBox = Größe von /Rect). Mit
+/// `button` ≠ 0 wird sie das Bild für den Zustand „an“ (`/Yes`); „aus“ zeigt dann nichts.
+QKStatus qk_set_widget_appearance(QKComposer *composer, int source, int page, int index, const void *appearance,
+                                  size_t length, int button, char *error, size_t error_length);
+
+/// Schreibt eine Quelle mit den gesetzten Werten unverschlüsselt in den Speicher (für die Vorschau). `*bytes` ist mit
+/// `malloc` angelegt und gehört dem Aufrufer.
+QKStatus qk_copy_source(QKComposer *composer, int source, void **bytes, size_t *length, char *error,
+                        size_t error_length);
+
 /// Eckdaten eines Bildes (Image-XObject) für die Entscheidung, ob es verkleinert wird.
 typedef struct {
     int width;

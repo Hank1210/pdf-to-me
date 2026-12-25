@@ -32,7 +32,7 @@ public struct SavePipeline {
         options: WriteOptions = WriteOptions()
     ) throws -> SaveResult {
         let started = Date()
-        let expected = try PlanAssembler.assemble(plan, contents: contents)
+        let expected = try PlanAssembler.assemble(plan, contents: contents, drawsFilledFields: false)
         let temporary = try Self.temporaryURL(near: directory)
         do {
             try writer.compose(plan, contents: contents, to: temporary, options: options)
@@ -56,7 +56,7 @@ public struct SavePipeline {
             }
             throw SaveError.verificationFailed(failures, diagnosticFile: temporary)
         }
-        let warnings = SaveVerifier.warnings(of: temporary, plan: plan)
+        let warnings = SaveVerifier.warnings(of: temporary, plan: plan, contents: contents)
 
         let destination = try Self.moveWithoutOverwriting(temporary, to: directory, baseName: baseName)
         try? FileManager.default.removeItem(at: temporary.deletingLastPathComponent())

@@ -237,6 +237,18 @@ public struct DocumentPlan: Identifiable, Hashable, Sendable {
         }
     }
 
+    // MARK: Formulare
+
+    /// Trägt einen Wert in ein Formularfeld einer Quelle ein; `nil` stellt den Wert aus der Datei wieder her. Ob es das
+    /// Feld gibt und der Wert passt, prüft der Aufrufer (`WorkingDocument.fill`): Der Plan kennt den Inhalt der
+    /// Quellen nicht. Ändert sich nichts, entsteht keine Operation.
+    public mutating func setFormValue(_ value: FormValue?, field: String, of source: SourceFile.ID) throws {
+        guard let file = self.source(withID: source) else { throw DocumentPlanError.unknownSourceID(source) }
+        let old = file.formValues[field]
+        guard old != value else { return }
+        try perform(.setFormValue(source: source, field: field, old: old, new: value))
+    }
+
     // MARK: Undo und Redo
 
     public var canUndo: Bool { !undoStack.isEmpty }

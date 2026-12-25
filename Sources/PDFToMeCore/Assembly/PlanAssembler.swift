@@ -23,10 +23,14 @@ public struct AssembledDocument {
     private let sourceAnnotations: [ObjectIdentifier: SourceAnnotationRef]
     /// Umgekehrt: die angezeigte Anmerkung zu einer Anmerkung der Quelle (ohne zusätzliche Popups).
     private let shownAnnotations: [SourceAnnotationRef: PDFAnnotation]
+    /// Die Dokumente, aus denen die Seiten stammen; hält ausgefüllte Kopien am Leben (`FormFilling`).
+    private let origins: [PDFDocument]
 
     init(document: PDFDocument, pageIDs: [PageRef.ID],
-         sourceAnnotations: [(annotation: PDFAnnotation, ref: SourceAnnotationRef, primary: Bool)] = []) {
+         sourceAnnotations: [(annotation: PDFAnnotation, ref: SourceAnnotationRef, primary: Bool)] = [],
+         origins: [PDFDocument] = []) {
         self.document = document
+        self.origins = origins
         self.pageIDs = pageIDs
         var byObject: [ObjectIdentifier: SourceAnnotationRef] = [:]
         var byRef: [SourceAnnotationRef: PDFAnnotation] = [:]
@@ -67,9 +71,13 @@ public struct AssembledDocument {
 ///   Ergebnis stehen. Haben mehrere Quellen eines, steht jedes unter einem Eintrag mit dem Dateinamen.
 /// - Kommt eine Quellseite mehrfach vor, zeigen Links und Inhaltsverzeichnis auf ihr erstes Vorkommen.
 public enum PlanAssembler {
+    /// `drawsFilledFields`: Ausgefüllte Text- und Auswahlfelder zeigen das Erscheinungsbild, das gespeichert wird
+    /// (`FilledField`). PDFKit zeichnet sie sonst selbst und lässt dabei z. B. die Auswahl in Listen weg. Die Prüfung
+    /// nach dem Speichern braucht stattdessen die Felder selbst.
     public static func assemble(
-        _ plan: DocumentPlan, contents: SourceContents
+        _ plan: DocumentPlan, contents: SourceContents, drawsFilledFields: Bool = true
     ) throws -> AssembledDocument {
+        let contents = try FormFilling.filled(plan, contents: contents)
         let document = PDFDocument()
         var imagePages: [SourceFile.ID: PDFPage] = [:]
         // Quellseite (als Objekt) → erstes Vorkommen im neuen Dokument.
@@ -78,6 +86,7 @@ public enum PlanAssembler {
         // Anmerkungen der Quellen, die die Kopie nicht zeigt: als eigene übernommene und gelöschte.
         var hidden: [(page: PDFPage, annotations: [PDFAnnotation])] = []
         var mapped: [(annotation: PDFAnnotation, ref: SourceAnnotationRef, primary: Bool)] = []
+        var filledFields: [(page: PDFPage, field: FilledField)] = []
         // Popups, die PDFKit nicht mit ihrer Anmerkung verbunden kopiert hat: Anmerkung der Kopie, Lage des Popups.
         var lostPopups: [(page: PDFPage, parent: PDFAnnotation, bounds: CGRect, ref: SourceAnnotationRef)] = []
 
@@ -102,6 +111,13 @@ public enum PlanAssembler {
                    let counterparts = SourceAnnotations.counterparts(of: original.annotations, on: page.annotations) {
                     let omitted = info.replacedByOwn.union(ref.removedSourceAnnotations)
                     var removed: [PDFAnnotation] = []
+                    if drawsFilledFields {
+                        for (index, field) in try FilledField.fields(source, content: content, pageIndex: ref.index) {
+                            guard counterparts.indices.contains(index), let widget = counterparts[index] else { continue }
+                            removed.append(widget)
+                            filledFields.append((page, field))
+                        }
+                    }
                     for (index, counterpart) in counterparts.enumerated() {
                         // Ein Popup, auf das seine Anmerkung nicht verweist (so speichert Vorschau Kommentare zu
                         // Markierungen): PDFKit lässt es beim Kopieren weg oder kopiert es ohne Verbindung zur
@@ -155,12 +171,16 @@ public enum PlanAssembler {
                 page.removeAnnotation(annotation)
             }
         }
+        for (page, field) in filledFields { page.addAnnotation(field) }
         for (index, ref) in plan.pages.enumerated() {
             guard let page = document.page(at: index) else { continue }
             for annotation in ref.annotations { page.addAnnotation(PreviewAnnotation(annotation)) }
         }
         document.outlineRoot = outline(for: plan, contents: contents, document: document, firstCopy: firstCopy)
-        return AssembledDocument(document: document, pageIDs: plan.pages.map(\.id), sourceAnnotations: mapped)
+        return AssembledDocument(document: document, pageIDs: plan.pages.map(\.id), sourceAnnotations: mapped,
+                                 origins: contents.values.compactMap {
+                                     if case let .pdf(document, _) = $0 { document } else { nil }
+                                 })
     }
 
     // MARK: Seiten

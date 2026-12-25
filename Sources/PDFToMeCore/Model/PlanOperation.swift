@@ -30,6 +30,8 @@ public indirect enum PlanOperation: Codable, Hashable, Sendable {
     case group([PlanOperation])
     /// Anmerkungen der Quellseite löschen (Positionen in `/Annots`, aufsteigend, noch nicht gelöscht).
     case removeSourceAnnotations(page: PageRef.ID, indices: [Int])
+    /// Ein Formularfeld einer Quelle ausfüllen. `nil` heißt: der Wert aus der Datei.
+    case setFormValue(source: SourceFile.ID, field: String, old: FormValue?, new: FormValue?)
 
     // MARK: Anwenden und Umkehren
 
@@ -97,6 +99,9 @@ public indirect enum PlanOperation: Codable, Hashable, Sendable {
                 }
                 ref.removedSourceAnnotations = (ref.removedSourceAnnotations + indices).sorted()
             }
+
+        case let .setFormValue(source, field, old, new):
+            try Self.setFormValue(field, of: source, from: old, to: new, in: &sources)
         }
     }
 
@@ -165,6 +170,9 @@ public indirect enum PlanOperation: Codable, Hashable, Sendable {
                 }
                 ref.removedSourceAnnotations.removeAll(where: indices.contains)
             }
+
+        case let .setFormValue(source, field, old, new):
+            try Self.setFormValue(field, of: source, from: new, to: old, in: &sources)
         }
     }
 
@@ -189,7 +197,8 @@ public indirect enum PlanOperation: Codable, Hashable, Sendable {
     private func checkShape() throws {
         let (count, positions): (Int, [Int])
         switch self {
-        case .insert, .rotate, .recognizeText, .stopRecognizingText, .addAnnotation, .removeAnnotation, .group:
+        case .insert, .rotate, .recognizeText, .stopRecognizingText, .addAnnotation, .removeAnnotation, .group,
+             .setFormValue:
             return   // eine Gruppe prüft jede ihrer Operationen beim Anwenden
         case let .changeAnnotation(_, old, new):
             guard old.id == new.id else { throw DocumentPlanError.historyMismatch }
@@ -221,6 +230,16 @@ public indirect enum PlanOperation: Codable, Hashable, Sendable {
             }
             pages[position].rotation = pages[position].rotation.rotated(by: rotation)
         }
+    }
+
+    /// Ändert den Wert nur, wenn er dem erwarteten Stand entspricht.
+    private static func setFormValue(_ field: String, of source: SourceFile.ID, from old: FormValue?,
+                                     to new: FormValue?, in sources: inout [SourceFile]) throws {
+        guard let index = sources.firstIndex(where: { $0.id == source }) else {
+            throw DocumentPlanError.unknownSourceID(source)
+        }
+        guard sources[index].formValues[field] == old else { throw DocumentPlanError.historyMismatch }
+        sources[index].formValues[field] = new
     }
 
     private static func withPage(

@@ -8,7 +8,7 @@ import QPDFKit
 /// neu aufgebaut) und Formularfelder samt Formularverzeichnis. Die neue Datei kann mit AES-256 geschützt werden.
 /// Bilder werden zuerst mit `ImagePage.pdfData` zu einer einseitigen PDF. Seiten mit Texterkennung bekommen eine
 /// unsichtbare Textebene, die qpdf über die unveränderte Seite legt. Eigene Anmerkungen kommen als echte
-/// PDF-Anmerkungen mit Erscheinungsbild dazu (`AnnotationPDF`).
+/// PDF-Anmerkungen mit Erscheinungsbild dazu (`AnnotationPDF`), Eingaben in Formularfelder als Werte (`FormFilling`).
 public struct QPDFKitWriter: PDFWriting {
     public let capabilities: WriterCapabilities = [.pageOperations]
 
@@ -59,6 +59,7 @@ public struct QPDFKitWriter: PDFWriting {
                     throw AssemblyError.pageMissing(fileName: source.displayName,
                                                     page: Int(qk_source_page_count(composer, index)) + 1)
                 }
+                try FormFilling.apply(source, content: contents[source.id], composer: composer, index: index)
                 indices[source.id] = index
             }
 
