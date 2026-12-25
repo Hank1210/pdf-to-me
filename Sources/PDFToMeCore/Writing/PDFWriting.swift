@@ -59,6 +59,8 @@ public enum WriterError: Error, Equatable, LocalizedError {
     case engineFailed(fileName: String, reason: String)
     /// Seite `page` (ab 1) soll eine Textebene bekommen, ihr Text ist aber noch nicht erkannt.
     case textNotRecognized(page: Int)
+    /// Das Bild der Unterschrift auf Seite `page` (ab 1) fehlt.
+    case signatureMissing(page: Int)
 
     public var errorDescription: String? {
         switch self {
@@ -76,6 +78,9 @@ public enum WriterError: Error, Equatable, LocalizedError {
             loc("„\(name)“ ließ sich nicht schreiben (\(reason)).", "“\(name)” could not be written (\(reason)).")
         case let .textNotRecognized(page):
             loc("Der Text auf Seite \(page) ist noch nicht erkannt.", "The text on page \(page) has not been recognized yet.")
+        case let .signatureMissing(page):
+            loc("Die Unterschrift auf Seite \(page) fehlt. Bitte setzen Sie sie neu.",
+                "The signature on page \(page) is missing. Please add it again.")
         }
     }
 }

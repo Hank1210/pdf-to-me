@@ -50,6 +50,10 @@ QKStatus qk_add_overlay(QKComposer *composer, const void *bytes, size_t length, 
 /// Drehung `rotation` dreht Seite und Überlagerung gemeinsam. Der Inhalt der Seite bleibt unverändert.
 void qk_add_page_with_overlay(QKComposer *composer, int source, int page_index, int rotation, int overlay);
 
+/// Legt die Überlagerung `overlay` an einer festen Stelle über die zuletzt hinzugefügte Seite, über alles bisherige.
+/// `matrix` (6 Werte: a b c d e f) bildet ihre Koordinaten auf die der ungedrehten Seite ab.
+void qk_place_overlay_on_last_page(QKComposer *composer, int overlay, const double *matrix);
+
 /// Fügt eine Anmerkung hinzu: `dictionary` ist ihr Wörterbuch in PDF-Schreibweise (ohne /AP und /P), `appearance`
 /// eine PDF, deren erste Seite (MediaBox = Größe von /Rect) das Erscheinungsbild ist. Beides wird kopiert und
 /// geprüft. Schreibt den Index der Anmerkung nach `index`.

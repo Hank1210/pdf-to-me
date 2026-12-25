@@ -64,10 +64,12 @@ public struct QPDFKitWriter: PDFWriting {
             }
 
             var overlays: [TextRecognitionCache.Key: Int32] = [:]
+            var signatures: [SignatureArtwork: Int32] = [:]
             for (position, page) in plan.pages.enumerated() {
                 guard let index = indices[page.source], let source = plan.source(of: page) else { continue }
                 guard page.recognizesText else {
                     qk_add_page(composer, index, Int32(page.index), Int32(page.rotation.degrees))
+                    try Self.sign(page, position: position, overlays: &signatures, composer: composer, fileName: fileName)
                     try Self.annotate(page, plan: plan, contents: contents, composer: composer, fileName: fileName)
                     continue
                 }
@@ -80,18 +82,10 @@ public struct QPDFKitWriter: PDFWriting {
                         throw AssemblyError.pageMissing(fileName: source.displayName, page: page.index + 1)
                     }
                     let data = try TextLayerPage.pdfData(recognized, size: size)
-                    var overlay: Int32 = -1
-                    let status = try Self.call { error, length in
-                        data.withUnsafeBytes { bytes in
-                            qk_add_overlay(composer, bytes.baseAddress, bytes.count, &overlay, error, length)
-                        }
-                    }
-                    guard status.code == QK_OK else {
-                        throw WriterError.engineFailed(fileName: fileName, reason: status.message)
-                    }
-                    overlays[key] = overlay
+                    overlays[key] = try Self.addOverlay(data, composer: composer, fileName: fileName)
                 }
                 qk_add_page_with_overlay(composer, index, Int32(page.index), Int32(page.rotation.degrees), overlays[key]!)
+                try Self.sign(page, position: position, overlays: &signatures, composer: composer, fileName: fileName)
                 try Self.annotate(page, plan: plan, contents: contents, composer: composer, fileName: fileName)
             }
 
@@ -106,6 +100,34 @@ public struct QPDFKitWriter: PDFWriting {
                 try? FileManager.default.removeItem(at: url)
                 throw WriterError.engineFailed(fileName: fileName, reason: status.message)
             }
+        }
+    }
+
+    private static func addOverlay(_ data: Data, composer: OpaquePointer, fileName: String) throws -> Int32 {
+        var overlay: Int32 = -1
+        let status = try call { error, length in
+            data.withUnsafeBytes { bytes in
+                qk_add_overlay(composer, bytes.baseAddress, bytes.count, &overlay, error, length)
+            }
+        }
+        guard status.code == QK_OK else {
+            throw WriterError.engineFailed(fileName: fileName, reason: status.message)
+        }
+        return overlay
+    }
+
+    // MARK: Unterschriften
+
+    /// Legt die Unterschriften einer Seite fest über den Inhalt der zuletzt hinzugefügten Seite.
+    private static func sign(_ page: PageRef, position: Int, overlays: inout [SignatureArtwork: Int32],
+                             composer: OpaquePointer, fileName: String) throws {
+        for signature in page.signatures {
+            guard let artwork = signature.artwork else { throw WriterError.signatureMissing(page: position + 1) }
+            let overlay = try overlays[artwork] ?? addOverlay(artwork.pdfData, composer: composer, fileName: fileName)
+            overlays[artwork] = overlay
+            let transform = signature.transform(for: artwork.size)
+            let matrix = [transform.a, transform.b, transform.c, transform.d, transform.tx, transform.ty].map(Double.init)
+            qk_place_overlay_on_last_page(composer, overlay, matrix)
         }
     }
 

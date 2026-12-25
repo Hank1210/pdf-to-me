@@ -59,11 +59,15 @@ public struct RestoredSession {
     public private(set) var plan: DocumentPlan
     public private(set) var contents: SourceContents
     public private(set) var problems: [SourceProblem]
+    /// Seiten, auf denen Unterschriften fehlen: Ihr Bild wird nie gesichert.
+    public let pagesWithLostSignatures: [PageRef.ID]
 
     public var isComplete: Bool { problems.isEmpty }
 
     /// Öffnet die Quellen eines gesicherten Plans erneut und prüft, ob sie fehlen oder sich geändert haben.
     public init(_ plan: DocumentPlan) {
+        var plan = plan
+        pagesWithLostSignatures = plan.removeLostSignatures()
         self.plan = plan
         self.contents = [:]
         self.problems = []

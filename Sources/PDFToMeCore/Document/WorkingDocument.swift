@@ -251,6 +251,42 @@ public final class WorkingDocument {
         return all[(current + (backwards ? all.count - 1 : 1)) % all.count].ref
     }
 
+    // MARK: Unterschriften
+
+    /// Eine Unterschrift für eine Stelle der Vorschau, noch nicht gesetzt. Aufrecht, wie die Seite angezeigt wird.
+    public func signature(_ artwork: SignatureArtwork, at rect: CGRect, on page: PDFPage) -> PlacedSignature {
+        PlacedSignature(rect: PageRect(rect), rotation: Rotation(degrees: page.rotation) ?? .none, artwork: artwork)
+    }
+
+    public func placeSignature(_ signature: PlacedSignature, on page: PageRef.ID) throws {
+        try change { try $0.placeSignature(signature, on: page) }
+    }
+
+    public func removeSignature(_ id: PlacedSignature.ID) throws {
+        try change { try $0.removeSignature(id) }
+    }
+
+    /// Ob Formularfelder oder Anmerkungen der Datei die Unterschrift merklich verdecken würden: Sie liegen in jeder PDF
+    /// über dem Seiteninhalt, also auch über der gespeicherten Unterschrift. Die Vorschau zeigt das nicht.
+    public func isCovered(_ signature: PlacedSignature, on page: PageRef.ID) -> Bool {
+        guard let ref = plan.page(withID: page), case let .pdf(document, _) = contents[ref.source],
+              let original = document.page(at: ref.index), let rendering = SignatureRendering(signature)
+        else { return false }
+        // Durchscheinend, unsichtbar oder nur auf dem Bildschirm.
+        let harmless: Set = ["Highlight", "Underline", "StrikeOut", "Squiggly", "Link", "Popup", "Text"]
+        let gone = Set(ref.removedSourceAnnotations).union(annotationInfo(page)?.replacedByOwn ?? [])
+        let above = original.annotations.enumerated().filter { index, annotation in
+            !gone.contains(index) && annotation.shouldDisplay && !harmless.contains(annotation.type ?? "")
+                && annotation.bounds.intersects(signature.rect.cgRect)
+        }.map(\.element)
+        return rendering.covered(by: above) > 0.1
+    }
+
+    /// Ob die Datei, aus der eine Seite stammt, digital signiert ist.
+    public func isDigitallySigned(_ page: PageRef.ID) -> Bool {
+        plan.page(withID: page).flatMap { form(of: $0.source)?.isSigned } ?? false
+    }
+
     public func undo() throws { try change { try $0.undo() } }
     public func redo() throws { try change { try $0.redo() } }
 

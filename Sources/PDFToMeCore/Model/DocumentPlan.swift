@@ -249,6 +249,33 @@ public struct DocumentPlan: Identifiable, Hashable, Sendable {
         try perform(.setFormValue(source: source, field: field, old: old, new: value))
     }
 
+    // MARK: Unterschriften
+
+    /// Setzt eine Unterschrift auf eine Seite, über schon vorhandene.
+    public mutating func placeSignature(_ signature: PlacedSignature, on page: PageRef.ID) throws {
+        guard signature.isValid, signature.artwork != nil else { throw DocumentPlanError.invalidSignature }
+        try perform(.placeSignature(page: page, signature: signature))
+    }
+
+    /// Entfernt eine gesetzte Unterschrift.
+    public mutating func removeSignature(_ id: PlacedSignature.ID) throws {
+        for page in pages {
+            guard let index = page.signatures.firstIndex(where: { $0.id == id }) else { continue }
+            return try perform(.removeSignature(page: page.id, signature: page.signatures[index], index: index))
+        }
+        throw DocumentPlanError.invalidSignature
+    }
+
+    /// Entfernt Unterschriften ohne Bild, auch aus dem Verlauf: Nach einem Absturz ist das Bild verloren, und ein Rahmen
+    /// ohne Unterschrift wäre irreführend. Gibt die betroffenen Seiten zurück.
+    public mutating func removeLostSignatures() -> [PageRef.ID] {
+        let affected = pages.filter { $0.signatures.contains { $0.artwork == nil } }.map(\.id)
+        pages = pages.map { $0.withoutLostSignatures() }
+        undoStack = undoStack.compactMap { $0.withoutLostSignatures() }
+        redoStack = redoStack.compactMap { $0.withoutLostSignatures() }
+        return affected
+    }
+
     // MARK: Undo und Redo
 
     public var canUndo: Bool { !undoStack.isEmpty }
@@ -279,14 +306,15 @@ public struct DocumentPlan: Identifiable, Hashable, Sendable {
     // MARK: Extrahieren
 
     /// Ein neuer Plan mit den gewählten Seiten in ihrer Reihenfolge in diesem Plan, mit Drehung, vorgemerkter
-    /// Texterkennung und eigenen Anmerkungen. Er enthält nur die
+    /// Texterkennung, eigenen Anmerkungen und Unterschriften. Er enthält nur die
     /// Quellen, die er braucht, neue Seitenkennungen und keinen Verlauf. Grundlage für Extrahieren und Teilen.
     public func extracting(_ ids: [PageRef.ID]) throws -> DocumentPlan {
         let positions = try sortedPositions(of: ids)
         guard !positions.isEmpty else { throw DocumentPlanError.emptySelection }
         let newPages = positions.map { pages[$0] }.map {
             PageRef(source: $0.source, index: $0.index, rotation: $0.rotation, recognizesText: $0.recognizesText,
-                    annotations: $0.annotations, removedSourceAnnotations: $0.removedSourceAnnotations)
+                    annotations: $0.annotations, removedSourceAnnotations: $0.removedSourceAnnotations,
+                    signatures: $0.signatures)
         }
         let usedSources = Set(newPages.map(\.source))
         return try DocumentPlan(sources: sources.filter { usedSources.contains($0.id) }, pages: newPages)
@@ -342,7 +370,13 @@ public struct DocumentPlan: Identifiable, Hashable, Sendable {
 
         var pageIDs = Set<PageRef.ID>()
         var annotationIDs = Set<PageAnnotation.ID>()
+        var signatureIDs = Set<PlacedSignature.ID>()
         for page in pages {
+            for signature in page.signatures {
+                guard signature.isValid, signatureIDs.insert(signature.id).inserted else {
+                    throw DocumentPlanError.invalidSignature
+                }
+            }
             for annotation in page.annotations {
                 guard annotation.isValid else { throw DocumentPlanError.invalidAnnotation }
                 guard annotationIDs.insert(annotation.id).inserted else {
@@ -410,6 +444,7 @@ public enum DocumentPlanError: Error, Equatable, LocalizedError {
     case invalidAnnotation
     case duplicateAnnotation(PageAnnotation.ID)
     case unknownAnnotation(PageAnnotation.ID)
+    case invalidSignature
 
     public var errorDescription: String? {
         switch self {
@@ -443,6 +478,9 @@ public enum DocumentPlanError: Error, Equatable, LocalizedError {
             loc("Eine Anmerkung ist doppelt eingetragen.", "An annotation is listed twice.")
         case .unknownAnnotation:
             loc("Die Anmerkung gehört nicht zu diesem Dokument.", "The annotation does not belong to this document.")
+        case .invalidSignature:
+            loc("Die Unterschrift lässt sich nicht setzen oder gehört nicht zu diesem Dokument.",
+                "The signature cannot be placed or does not belong to this document.")
         }
     }
 }

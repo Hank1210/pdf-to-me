@@ -29,6 +29,8 @@ public enum VerificationFailure: Error, Equatable, Sendable {
     case repliesDetached(page: Int, count: Int)
     /// Eingaben in Formularfelder fehlen in der Datei oder weichen ab.
     case formValuesMissing(page: Int, count: Int)
+    /// Unterschriften sind auf der Seite nicht oder an anderer Stelle zu sehen.
+    case signaturesMissing(page: Int, count: Int)
 
     /// Fester Name für das Protokoll, ohne Daten (Formularfeldnamen könnten Inhalt sein).
     var logName: StaticString {
@@ -48,6 +50,7 @@ public enum VerificationFailure: Error, Equatable, Sendable {
         case .removedAnnotationsPresent: "removedAnnotationsPresent"
         case .repliesDetached: "repliesDetached"
         case .formValuesMissing: "formValuesMissing"
+        case .signaturesMissing: "signaturesMissing"
         }
     }
 
@@ -96,6 +99,9 @@ public enum VerificationFailure: Error, Equatable, Sendable {
         case let .formValuesMissing(page, count):
             loc("Auf Seite \(page) fehlen \(count) Eingaben in Formularfeldern.",
                 "On page \(page), \(count) form field entries are missing.")
+        case let .signaturesMissing(page, _):
+            loc("Die Unterschrift auf Seite \(page) ist in der neuen Datei nicht richtig zu sehen.",
+                "The signature on page \(page) does not appear correctly in the new file.")
         }
     }
 }
@@ -228,6 +234,12 @@ public enum SaveVerifier {
             let missing = missingFormValues(ref, plan: plan, contents: contents, written: page)
             if missing > 0 { failures.append(.formValuesMissing(page: index + 1, count: missing)) }
         }
+        // Unterschriften: Der Seiteninhalt sieht an ihrer Stelle aus wie die Quelle mit der Unterschrift darüber.
+        for (index, ref) in plan.pages.enumerated() where !ref.signatures.isEmpty {
+            let missing = missingSignatures(ref, original: originals[ref.source], content: contents[ref.source],
+                                            written: written.page(at: index)?.pageRef)
+            if missing > 0 { failures.append(.signaturesMissing(page: index + 1, count: missing)) }
+        }
         for index in 0..<reference.pageCount {
             guard let original = reference.page(at: index), let copy = written.page(at: index) else { continue }
             let expectedLinks = links(on: original), actualLinks = links(on: copy)
@@ -334,6 +346,26 @@ public enum SaveVerifier {
             }
         }
         return missing
+    }
+
+    /// Wie weit der Inhalt an der Stelle einer Unterschrift abweichen darf (0…255); Spielraum für verkleinerte Bilder.
+    static let signatureTolerance = 24.0
+
+    /// Wie viele Unterschriften auf der geschriebenen Seite nicht so zu sehen sind wie erwartet.
+    static func missingSignatures(_ page: PageRef, original: PDFDocument?, content: LoadedSource.Content?,
+                                  written: CGPDFPage?) -> Int {
+        var background = original?.page(at: page.index)?.pageRef
+        if case let .image(image, orientation) = content, let data = try? ImagePage.pdfData(image, orientation: orientation),
+           let provider = CGDataProvider(data: data as CFData) {
+            background = CGPDFDocument(provider)?.page(at: 1)
+        }
+        guard let written, let background else { return page.signatures.count }
+        return page.signatures.filter { signature in
+            guard let difference = SignatureRendering(signature)?.difference(written: written, original: background,
+                                                                             signatures: page.signatures)
+            else { return true }
+            return difference > signatureTolerance
+        }.count
     }
 
     /// Leere Pflichtfelder auf den Seiten des Plans, nur in Formularen, in die etwas eingetragen wurde.

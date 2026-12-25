@@ -33,6 +33,11 @@ public indirect enum PlanOperation: Codable, Hashable, Sendable {
     /// Ein Formularfeld einer Quelle ausfüllen. `nil` heißt: der Wert aus der Datei.
     case setFormValue(source: SourceFile.ID, field: String, old: FormValue?, new: FormValue?)
 
+    /// Eine Unterschrift oben auf eine Seite setzen.
+    case placeSignature(page: PageRef.ID, signature: PlacedSignature)
+    /// Eine Unterschrift entfernen; `index` ist ihre Stelle in `PageRef.signatures` vorher.
+    case removeSignature(page: PageRef.ID, signature: PlacedSignature, index: Int)
+
     // MARK: Anwenden und Umkehren
 
     // Beide Funktionen prüfen, ob die Operation zum Zustand passt, und werfen sonst. Sie arbeiten auf Kopien,
@@ -102,6 +107,17 @@ public indirect enum PlanOperation: Codable, Hashable, Sendable {
 
         case let .setFormValue(source, field, old, new):
             try Self.setFormValue(field, of: source, from: old, to: new, in: &sources)
+
+        case let .placeSignature(page, signature):
+            try Self.withPage(page, in: &pages) { $0.signatures.append(signature) }
+
+        case let .removeSignature(page, signature, index):
+            try Self.withPage(page, in: &pages) { ref in
+                guard ref.signatures.indices.contains(index), ref.signatures[index] == signature else {
+                    throw DocumentPlanError.historyMismatch
+                }
+                ref.signatures.remove(at: index)
+            }
         }
     }
 
@@ -173,6 +189,18 @@ public indirect enum PlanOperation: Codable, Hashable, Sendable {
 
         case let .setFormValue(source, field, old, new):
             try Self.setFormValue(field, of: source, from: new, to: old, in: &sources)
+
+        case let .placeSignature(page, signature):
+            try Self.withPage(page, in: &pages) { ref in
+                guard ref.signatures.last == signature else { throw DocumentPlanError.historyMismatch }
+                ref.signatures.removeLast()
+            }
+
+        case let .removeSignature(page, signature, index):
+            try Self.withPage(page, in: &pages) { ref in
+                guard (0...ref.signatures.count).contains(index) else { throw DocumentPlanError.historyMismatch }
+                ref.signatures.insert(signature, at: index)
+            }
         }
     }
 
@@ -190,6 +218,24 @@ public indirect enum PlanOperation: Codable, Hashable, Sendable {
         return .insert(pages: pages, position: position, addedSources: updated)
     }
 
+    /// Dieselbe Operation ohne Unterschriften, deren Bild fehlt; `nil`, wenn nichts übrig bleibt.
+    func withoutLostSignatures() -> PlanOperation? {
+        switch self {
+        case let .placeSignature(_, signature), let .removeSignature(_, signature, _):
+            return signature.artwork == nil ? nil : self
+        case let .insert(pages, position, addedSources):
+            return .insert(pages: pages.map { $0.withoutLostSignatures() }, position: position,
+                           addedSources: addedSources)
+        case let .remove(pages, positions):
+            return .remove(pages: pages.map { $0.withoutLostSignatures() }, positions: positions)
+        case let .group(operations):
+            let kept = operations.compactMap { $0.withoutLostSignatures() }
+            return kept.isEmpty ? nil : .group(kept)
+        default:
+            return self
+        }
+    }
+
     // MARK: Hilfen
 
     /// Prüft die innere Form, bevor etwas angewendet wird: gleich viele Kennungen wie Positionen, Positionen
@@ -198,7 +244,7 @@ public indirect enum PlanOperation: Codable, Hashable, Sendable {
         let (count, positions): (Int, [Int])
         switch self {
         case .insert, .rotate, .recognizeText, .stopRecognizingText, .addAnnotation, .removeAnnotation, .group,
-             .setFormValue:
+             .setFormValue, .placeSignature, .removeSignature:
             return   // eine Gruppe prüft jede ihrer Operationen beim Anwenden
         case let .changeAnnotation(_, old, new):
             guard old.id == new.id else { throw DocumentPlanError.historyMismatch }

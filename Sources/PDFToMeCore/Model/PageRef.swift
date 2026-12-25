@@ -49,10 +49,13 @@ public struct PageRef: Identifiable, Codable, Hashable, Sendable {
     /// Anmerkungen der Quellseite, die entfallen (gelöscht): Positionen in ihrer Liste `/Annots`, aufsteigend.
     /// Die Quelle bleibt unverändert; Vorschau und gespeicherte Datei lassen sie weg (`SourceAnnotations`).
     public var removedSourceAnnotations: [Int]
+    /// Sichtbare Unterschriften, die spätere oben. Beim Speichern werden sie Teil des Seiteninhalts.
+    public var signatures: [PlacedSignature]
 
     public init(
         id: UUID = UUID(), source: SourceFile.ID, index: Int, rotation: Rotation = .none,
-        recognizesText: Bool = false, annotations: [PageAnnotation] = [], removedSourceAnnotations: [Int] = []
+        recognizesText: Bool = false, annotations: [PageAnnotation] = [], removedSourceAnnotations: [Int] = [],
+        signatures: [PlacedSignature] = []
     ) {
         self.id = id
         self.source = source
@@ -61,12 +64,13 @@ public struct PageRef: Identifiable, Codable, Hashable, Sendable {
         self.recognizesText = recognizesText
         self.annotations = annotations
         self.removedSourceAnnotations = removedSourceAnnotations
+        self.signatures = signatures
     }
 }
 
 extension PageRef {
     private enum CodingKeys: String, CodingKey {
-        case id, source, index, rotation, recognizesText, annotations, removedSourceAnnotations
+        case id, source, index, rotation, recognizesText, annotations, removedSourceAnnotations, signatures
     }
 
     // Sitzungsdateien von Version 1.0 kennen `recognizesText` noch nicht, solche von 1.1 keine `annotations`.
@@ -80,7 +84,8 @@ extension PageRef {
             recognizesText: try container.decodeIfPresent(Bool.self, forKey: .recognizesText) ?? false,
             annotations: try container.decodeIfPresent([PageAnnotation].self, forKey: .annotations) ?? [],
             removedSourceAnnotations: try container.decodeIfPresent([Int].self, forKey: .removedSourceAnnotations)
-                ?? [])
+                ?? [],
+            signatures: try container.decodeIfPresent([PlacedSignature].self, forKey: .signatures) ?? [])
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -95,10 +100,18 @@ extension PageRef {
         if !removedSourceAnnotations.isEmpty {
             try container.encode(removedSourceAnnotations, forKey: .removedSourceAnnotations)
         }
+        if !signatures.isEmpty { try container.encode(signatures, forKey: .signatures) }
     }
 }
 
 extension PageRef {
+    /// Die Seite ohne Unterschriften, deren Bild fehlt.
+    func withoutLostSignatures() -> PageRef {
+        var page = self
+        page.signatures.removeAll { $0.artwork == nil }
+        return page
+    }
+
     /// Nicht negativ und streng aufsteigend (also ohne Doppelte).
     static func isAscending(_ indices: [Int]) -> Bool {
         indices.allSatisfy { $0 >= 0 } && zip(indices, indices.dropFirst()).allSatisfy { $0 < $1 }

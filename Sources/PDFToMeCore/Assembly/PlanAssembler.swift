@@ -174,6 +174,8 @@ public enum PlanAssembler {
         for (page, field) in filledFields { page.addAnnotation(field) }
         for (index, ref) in plan.pages.enumerated() {
             guard let page = document.page(at: index) else { continue }
+            // Unterschriften liegen im Seiteninhalt, also unter den eigenen Anmerkungen.
+            for signature in ref.signatures { page.addAnnotation(PreviewSignature(signature)) }
             for annotation in ref.annotations { page.addAnnotation(PreviewAnnotation(annotation)) }
         }
         document.outlineRoot = outline(for: plan, contents: contents, document: document, firstCopy: firstCopy)

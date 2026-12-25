@@ -13,10 +13,12 @@
 #include <qpdf/QPDFPageDocumentHelper.hh>
 #include <qpdf/QPDFPageObjectHelper.hh>
 #include <qpdf/QPDFWriter.hh>
+#include <qpdf/QUtil.hh>
 #include <qpdf/Pl_Discard.hh>
 #include <qpdf/Pl_Flate.hh>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
@@ -46,6 +48,7 @@ struct PageSpec {
     int overlay = -1;   // Index in QKComposer::overlays, -1 = keine
     std::vector<std::pair<int, int>> annotations;   // Index in QKComposer::annotations und die Position in /Annots
                                                     // der Quellseite, die sie ersetzt (-1 = keine)
+    std::vector<std::pair<int, std::array<double, 6>>> placements;   // Überlagerungen an einer festen Stelle
     std::vector<int> drop;          // Positionen in /Annots der Quellseite, die nicht übernommen werden
 };
 
@@ -187,10 +190,10 @@ struct QKComposer {
 
 namespace {
 
-/// Legt die Formular-XObject-Fassung einer Überlagerung über `page`, wie `qpdf --overlay`. Ändert nie Objekte, die
+/// Legt ein Formular-XObject über `page`; `place` liefert zu seinem Namen die Anweisungen. Ändert nie Objekte, die
 /// andere Seiten mitbenutzen könnten: Ressourcen und Inhaltsliste bekommen eigene Kopien.
-void placeOverlay(QPDFObjectHandle page, QPDFObjectHandle form) {
-    QPDFPageObjectHelper helper(page);
+void appendForm(QPDFObjectHandle page, QPDFObjectHandle form,
+                const std::function<std::string(const std::string &)> &place) {
     auto resources = page.getKey("/Resources");
     resources = resources.isDictionary() ? resources.shallowCopy() : QPDFObjectHandle::newDictionary();
     auto xobjects = resources.getKey("/XObject");
@@ -201,10 +204,7 @@ void placeOverlay(QPDFObjectHandle page, QPDFObjectHandle form) {
     resources.replaceKey("/XObject", xobjects);
     page.replaceKey("/Resources", resources);
 
-    // In den sichtbaren Ausschnitt einpassen; die eigene Drehung der Seite wird ausgeglichen
-    // (invert_transformations), damit die Überlagerung so steht, wie die Seite angezeigt wird.
-    auto box = helper.getCropBox(false).getArrayAsRectangle();
-    std::string placed = helper.placeFormXObject(form, name, box, true, true, true);
+    std::string placed = place(name);
 
     // Bisherigen Inhalt einklammern (q … Q), damit ein offener Grafikzustand die Überlagerung nicht verschiebt.
     auto &pdf = page.getQPDF();
@@ -217,6 +217,25 @@ void placeOverlay(QPDFObjectHandle page, QPDFObjectHandle form) {
     }
     contents.push_back(pdf.newStream("\nQ\n" + placed));
     page.replaceKey("/Contents", QPDFObjectHandle::newArray(contents));
+}
+
+/// Wie `qpdf --overlay`: in den sichtbaren Ausschnitt eingepasst; die eigene Drehung der Seite wird ausgeglichen
+/// (invert_transformations), damit die Überlagerung so steht, wie die Seite angezeigt wird.
+void placeOverlay(QPDFObjectHandle page, QPDFObjectHandle form) {
+    appendForm(page, form, [&](const std::string &name) {
+        QPDFPageObjectHelper helper(page);
+        auto box = helper.getCropBox(false).getArrayAsRectangle();
+        return helper.placeFormXObject(form, name, box, true, true, true);
+    });
+}
+
+/// An einer festen Stelle in Seitenkoordinaten.
+void placeAt(QPDFObjectHandle page, QPDFObjectHandle form, const std::array<double, 6> &matrix) {
+    appendForm(page, form, [&](const std::string &name) {
+        std::string placed = "q\n";
+        for (double value : matrix) placed += QUtil::double_to_string(value, 6) + " ";
+        return placed + "cm\n" + name + " Do\nQ\n";
+    });
 }
 
 /// Führt Felder wieder zusammen, die auf mehreren Seiten einer Quelle stehen.
@@ -647,6 +666,13 @@ void qk_add_page_with_overlay(QKComposer *composer, int source, int page_index, 
     composer->pages.push_back({source, page_index, rotation, overlay});
 }
 
+void qk_place_overlay_on_last_page(QKComposer *composer, int overlay, const double *matrix) {
+    if (composer->pages.empty()) return;
+    std::array<double, 6> values;
+    std::copy(matrix, matrix + 6, values.begin());
+    composer->pages.back().placements.emplace_back(overlay, values);
+}
+
 QKStatus qk_write(QKComposer *composer, const char *path, const char *password, const char *creator, int compact,
                   char *error, size_t error_length) {
     try {
@@ -660,6 +686,12 @@ QKStatus qk_write(QKComposer *composer, const char *path, const char *password, 
             if (spec.overlay < -1 || spec.overlay >= int(composer->overlays.size())) {
                 copyMessage("overlay reference out of range", error, error_length);
                 return QK_FAILED;
+            }
+            for (auto &placement : spec.placements) {
+                if (placement.first < 0 || placement.first >= int(composer->overlays.size())) {
+                    copyMessage("overlay reference out of range", error, error_length);
+                    return QK_FAILED;
+                }
             }
             for (auto &[annotation, replaces] : spec.annotations) {
                 if (annotation < 0 || annotation >= int(composer->annotations.size())) {
@@ -719,17 +751,18 @@ QKStatus qk_write(QKComposer *composer, const char *path, const char *password, 
             }
             // Erst überlagern, dann drehen: Die Überlagerung passt zur Seite, wie die Quelle sie anzeigt, und dreht
             // sich danach mit ihr.
-            if (spec.overlay >= 0) {
-                auto form = overlayForms.find(spec.overlay);
+            auto overlayForm = [&](int index) {
+                auto form = overlayForms.find(index);
                 if (form == overlayForms.end()) {
-                    auto overlayPage = QPDFPageDocumentHelper(*composer->overlays[size_t(spec.overlay)]->pdf)
-                                           .getAllPages()
-                                           .front();
+                    auto overlayPage =
+                        QPDFPageDocumentHelper(*composer->overlays[size_t(index)]->pdf).getAllPages().front();
                     auto foreign = overlayPage.getFormXObjectForPage(true);
-                    form = overlayForms.emplace(spec.overlay, out.copyForeignObject(foreign)).first;
+                    form = overlayForms.emplace(index, out.copyForeignObject(foreign)).first;
                 }
-                placeOverlay(copy, form->second);
-            }
+                return form->second;
+            };
+            if (spec.overlay >= 0) placeOverlay(copy, overlayForm(spec.overlay));
+            for (auto &placement : spec.placements) placeAt(copy, overlayForm(placement.first), placement.second);
             if (spec.rotation % 360 != 0) page.rotatePage(spec.rotation, true);
             composeAnnotations(out, copy, original, spec, composer->annotations);
             firstCopy.emplace(std::make_pair(spec.source, original.getObjGen()), copy);
