@@ -138,7 +138,9 @@ final class PDFToMeDocument: NSDocument {
             switch response {
             case .alertFirstButtonReturn:
                 // Das Fenster schließt gleich; keine Erfolgsmeldung daran hängen.
-                answer(SaveFlow.saveCopy(of: self, window: window, reportResult: false))
+                // Erst nach dem Schließen dieser Rückfrage: Es können weitere folgen.
+                guard let controller = windowControllers.first as? DocumentWindowController else { return answer(false) }
+                DispatchQueue.main.async { controller.saveBeforeClosing(answer) }
             case .alertThirdButtonReturn:
                 working?.discardSession()
                 answer(true)
@@ -174,7 +176,8 @@ final class PDFToMeDocument: NSDocument {
     override func printOperation(withSettings printSettings: [NSPrintInfo.AttributeKey: Any]) throws
         -> NSPrintOperation {
         formFiller?.finishEditing()
-        guard let document = working?.preview.document else { throw CocoaError(.featureUnsupported) }
+        guard let working else { throw CocoaError(.featureUnsupported) }
+        let document = try Redacting.printDocument(working.plan, contents: working.contents) ?? working.preview.document
         let info = printInfo.copy() as? NSPrintInfo ?? printInfo
         info.dictionary().addEntries(from: printSettings)
         guard let operation = document.printOperation(for: info, scalingMode: .pageScaleToFit, autoRotate: true)

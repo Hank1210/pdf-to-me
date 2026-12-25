@@ -43,6 +43,9 @@ struct AnnotationBar: View {
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
+            // Schwärzungen sind immer schwarz.
+            .disabled(model.annotationTool == .redact)
+            .opacity(model.annotationTool == .redact ? 0.3 : 1)
 
             Spacer()
 

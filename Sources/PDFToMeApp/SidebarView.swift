@@ -251,6 +251,12 @@ private struct SearchResultsList: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(6)
+                Button(loc("Alle Treffer schwärzen", "Redact All Matches")) { model.commands?.redactAllMatches() }
+                    .controlSize(.small)
+                    .disabled(model.recognitionProgress != nil || model.isPlacingSignature)
+                    .help(loc("Schwärzt den Suchbegriff im ganzen Dokument. Lässt sich widerrufen, bis Sie speichern.",
+                              "Redacts the search term in the whole document. Can be undone until you save."))
+                    .padding(.bottom, 6)
                 List(selection: $model.selectedMatch) {
                     ForEach(model.searchResults) { page in
                         Section(loc("Seite \(page.pageIndex + 1)", "Page \(page.pageIndex + 1)")) {

@@ -14,6 +14,7 @@ protocol PageCommands: AnyObject {
     func extractPages(_ ids: [PageRef.ID])
     func printPages(_ ids: [PageRef.ID])
     func cancelTextRecognition()
+    func redactAllMatches()
 }
 
 /// Zustand eines Dokumentfensters für die Ansichten. Die Logik liegt im Core (`WorkingDocument`, `DocumentSearch`);
@@ -76,6 +77,9 @@ final class DocumentViewModel {
         case .note: loc("Auf die Seite klicken.", "Click on the page.")
         case .ink: loc("Auf der Seite zeichnen.", "Draw on the page.")
         case .rectangle, .ellipse, .textBox: loc("Auf der Seite aufziehen.", "Drag on the page.")
+        case .redact:
+            loc("Text auswählen oder Rechteck aufziehen (über Text mit ⌥). Klick entfernt.",
+                "Select text or drag a rectangle (hold ⌥ over text). Click to remove.")
         }
     }
     /// Hinweis über der Seite, dass das Dokument ein Formular enthält; `nil`, wenn nicht oder nach dem Schließen.

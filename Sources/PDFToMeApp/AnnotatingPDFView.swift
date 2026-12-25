@@ -12,6 +12,11 @@ protocol AnnotationInput: AnyObject {
     func add(_ annotation: PageAnnotation, on page: PDFPage)
     /// Eine Textauswahl soll markiert, unterstrichen oder durchgestrichen werden.
     func mark(_ selection: PDFSelection, style: PageAnnotation.MarkupStyle)
+    /// Eine Textauswahl oder ein aufgezogenes Rechteck soll geschwärzt werden.
+    func redact(_ selection: PDFSelection)
+    func redact(_ rect: CGRect, on page: PDFPage)
+    /// Menü einer Schwärzung.
+    func menu(for redaction: Redaction) -> NSMenu?
     /// Ob eine Anmerkung ausgewählt ist, eigene oder aus der Datei.
     var hasAnnotationSelection: Bool { get }
     /// Wählt eine eigene Anmerkung aus, `nil` hebt die Auswahl auf.
@@ -81,11 +86,14 @@ final class AnnotatingPDFView: PDFView {
     private var commentPopover: NSPopover?
     /// Der Klick galt einem Formularfeld; PDFKit bekommt auch Ziehen und Loslassen nicht zu sehen.
     private var ignoresMouse = false
+    /// Mit dem Werkzeug „Schwärzen“ wird gerade Text ausgewählt.
+    private var selectsForRedaction = false
 
     // MARK: Maus
 
     override func mouseDown(with event: NSEvent) {
         ignoresMouse = false
+        selectsForRedaction = false
         let location = convert(event.locationInWindow, from: nil)
         if signing?.isPlacingSignature == true {
             ignoresMouse = true
@@ -95,6 +103,8 @@ final class AnnotatingPDFView: PDFView {
         // Vor dem Übernehmen bestimmen: Danach ist die Vorschau neu.
         let clickedField = field(at: location)
         form?.finishEditing()
+        // Unter einer Schwärzung ist nichts mehr anzuklicken, nur sie selbst.
+        if [nil, .select, .redact].contains(input?.activeTool), showRedactionMenu(at: location) { return }
         guard let tool = input?.activeTool else {
             // Lesen: Ein Klick auf einen Kommentar zeigt seinen Text.
             if showComment(at: location) { return }
@@ -117,7 +127,17 @@ final class AnnotatingPDFView: PDFView {
             selectOrBeginMove(with: event)
             return
         }
-        guard tool.draws else {
+        // Schwärzen: über Text wie Markieren, sonst (oder mit ⌥) ein Rechteck. Links nie an PDFKit geben, es würde ihnen folgen.
+        if tool == .redact, !event.modifierFlags.contains(.option) {
+            let area = areaOfInterest(for: location)
+            if area.contains(.textArea), !area.contains(.linkArea) {
+                selectsForRedaction = true
+                passMouseDown(event)
+                if NSEvent.pressedMouseButtons & 1 == 0 { finishRedactionSelection() }
+                return
+            }
+        }
+        guard tool.draws || tool == .redact else {
             passMouseDown(event)
             return
         }
@@ -178,12 +198,21 @@ final class AnnotatingPDFView: PDFView {
             finishMarkup(style)
             return
         }
+        if selectsForRedaction {
+            super.mouseUp(with: event)
+            finishRedactionSelection()
+            return
+        }
         guard let page = draftPage else {
             super.mouseUp(with: event)
             return
         }
         let annotation = makeAnnotation(final: true)
         resetDraft()
+        if input?.activeTool == .redact {
+            if case let .shape(_, rect)? = annotation?.kind { input?.redact(rect.cgRect, on: page) }
+            return
+        }
         if let annotation { input?.add(annotation, on: page) }
     }
 
@@ -231,7 +260,32 @@ final class AnnotatingPDFView: PDFView {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        signatureMenu(at: convert(event.locationInWindow, from: nil)) ?? super.menu(for: event)
+        let point = convert(event.locationInWindow, from: nil)
+        return redactionMenu(at: point) ?? signatureMenu(at: point) ?? super.menu(for: event)
+    }
+
+    // MARK: Schwärzungen
+
+    private func redactionMenu(at viewPoint: CGPoint) -> NSMenu? {
+        guard let page = page(for: viewPoint, nearest: false),
+              let hit = page.previewRedaction(at: convert(viewPoint, to: page))
+        else { return nil }
+        return input?.menu(for: hit.redaction)
+    }
+
+    private func showRedactionMenu(at viewPoint: CGPoint) -> Bool {
+        guard let menu = redactionMenu(at: viewPoint) else { return false }
+        ignoresMouse = true
+        menu.popUp(positioning: nil, at: viewPoint, in: self)
+        return true
+    }
+
+    private func finishRedactionSelection() {
+        guard selectsForRedaction else { return }
+        selectsForRedaction = false
+        guard let selection = currentSelection, !(selection.string ?? "").isEmpty else { return }
+        clearSelection()
+        input?.redact(selection)
     }
 
     // MARK: Kommentare lesen
@@ -369,6 +423,9 @@ final class AnnotatingPDFView: PDFView {
         switch tool {
         case .ink:
             return PageAnnotation(kind: .ink(strokes: [draftPoints.map(PagePoint.init)]), color: color)
+        case .redact:
+            guard dragged.width >= 2, dragged.height >= 2 else { return nil }
+            return PageAnnotation(kind: .shape(.rectangle, rect: PageRect(dragged)), color: .black)
         case .rectangle, .ellipse:
             guard dragged.width >= 4, dragged.height >= 4 else { return nil }
             return PageAnnotation(kind: .shape(tool == .rectangle ? .rectangle : .ellipse, rect: PageRect(dragged)),

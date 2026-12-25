@@ -324,7 +324,8 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         guard let window, let pdfDocument, let working = pdfDocument.working, !ids.isEmpty else { return }
         do {
             let selection = try working.plan.extracting(ids)
-            let document = try PlanAssembler.assemble(selection, contents: working.contents).document
+            let document = try Redacting.printDocument(selection, contents: working.contents)
+                ?? PlanAssembler.assemble(selection, contents: working.contents).document
             guard let operation = document.printOperation(
                 for: pdfDocument.printInfo, scalingMode: .pageScaleToFit, autoRotate: true)
             else { return }
@@ -345,6 +346,14 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
     func saveCopy(_ sender: Any?) {
         guard let pdfDocument, let window else { return }
         afterRecognition { SaveFlow.saveCopy(of: pdfDocument, window: window) }
+    }
+
+    /// „Speichern …“ in der Rückfrage beim Schließen. Meldet, ob gespeichert wurde und das Fenster schließen darf.
+    func saveBeforeClosing(_ answer: @escaping (Bool) -> Void) {
+        guard let pdfDocument, let window else { return answer(false) }
+        // Keine Erfolgsmeldung: Das Fenster schließt gleich.
+        afterRecognition({ answer(SaveFlow.saveCopy(of: pdfDocument, window: window, reportResult: false)) },
+                         otherwise: { answer(false) })
     }
 
     /// Wie „Als Kopie speichern“, aber mit Bildern auf 150 dpi als JPEG; meldet die Größe vorher und nachher.
@@ -436,20 +445,25 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
     }
 
     /// Führt `action` aus, sobald alle vorgemerkten Seiten erkannt sind; erkennt fehlende vorher (z. B. nach einem
-    /// Neustart). Bei Abbruch oder Fehler entfällt `action`.
-    private func afterRecognition(_ action: @escaping () -> Void) {
+    /// Neustart). Bei Abbruch oder Fehler entfällt `action`, stattdessen läuft `otherwise`.
+    private func afterRecognition(_ action: @escaping () -> Void, otherwise: (() -> Void)? = nil) {
         // Alles, was speichert, kommt hier vorbei: Eine laufende Eingabe gehört dazu.
         formFiller.finishEditing()
-        guard signaturePlacer.finished() else { return }
-        guard let working = pdfDocument?.working, recognitionTask == nil else {
-            if recognitionTask != nil { NSSound.beep() }
+        guard signaturePlacer.finished() else {
+            otherwise?()
             return
         }
-        if working.pendingRecognition.isEmpty { action() } else { runRecognition(cancelling: [], then: action) }
+        guard let working = pdfDocument?.working, recognitionTask == nil else {
+            if recognitionTask != nil { NSSound.beep() }
+            otherwise?()
+            return
+        }
+        if working.pendingRecognition.isEmpty { action() } else { runRecognition(cancelling: [], then: action, otherwise: otherwise) }
     }
 
     /// `cancelling`: Seiten, deren Vormerkung beim Abbrechen zurückgenommen wird (die dieses Durchlaufs).
-    private func runRecognition(cancelling marked: [PageRef.ID], then action: (() -> Void)?) {
+    private func runRecognition(cancelling marked: [PageRef.ID], then action: (() -> Void)?,
+                                otherwise: (() -> Void)? = nil) {
         guard let pdfDocument, let working = pdfDocument.working else { return }
         let jobs = working.pendingRecognition
         guard !jobs.isEmpty else {
@@ -479,7 +493,9 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
                         try $0.stopTextRecognition(marked)
                     }
                 }
+                otherwise?()
             case let error?:
+                otherwise?()
                 pdfDocument.presentErrorSheet(error)
             }
         }
@@ -496,7 +512,8 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         case #selector(rotateLeft(_:)), #selector(rotateRight(_:)):
             return hasPages
         case #selector(saveCopy(_:)), #selector(saveReduced(_:)), #selector(splitDocument(_:)),
-             #selector(extractSelectedPages(_:)), #selector(printSelectedPages(_:)), #selector(addSignature(_:)):
+             #selector(extractSelectedPages(_:)), #selector(printSelectedPages(_:)), #selector(addSignature(_:)),
+             #selector(showRedactTool(_:)):
             return hasPages && !signaturePlacer.isPlacing
         case #selector(recognizeTextInDocument(_:)), #selector(recognizeTextOnSelectedPages(_:)):
             return hasPages && recognitionTask == nil
@@ -591,6 +608,126 @@ extension DocumentWindowController {
     }
 }
 
+// MARK: - Schwärzen
+
+extension DocumentWindowController {
+    /// „Bearbeiten → Schwärzen“: die Leiste mit diesem Werkzeug.
+    func showRedactTool(_ sender: Any?) {
+        if !model.annotating { toggleAnnotationTools(nil) }
+        model.annotationTool = .redact
+        window?.invalidateCursorRects(for: pdfView)
+    }
+
+    func redact(_ selection: PDFSelection) {
+        guard confirmSigned(selection.pages) else { return }
+        pdfDocument?.perform(loc("Schwärzen", "Redact")) { try $0.redact(selection) }
+    }
+
+    func redact(_ rect: CGRect, on page: PDFPage) {
+        guard let id = model.working.preview.pageID(of: page), confirmSigned([page]) else { return }
+        pdfDocument?.perform(loc("Schwärzen", "Redact")) { try $0.redact(rect, on: id) }
+    }
+
+    private func confirmSigned(_ pages: [PDFPage]) -> Bool {
+        pages.compactMap { model.working.preview.pageID(of: $0) }.allSatisfy {
+            formFiller.confirmSigned($0, button: loc("Trotzdem schwärzen", "Redact Anyway"))
+        }
+    }
+
+    func menu(for redaction: Redaction) -> NSMenu? {
+        guard !signaturePlacer.isPlacing else { return nil }
+        let menu = NSMenu()
+        let item = NSMenuItem(title: loc("Schwärzung entfernen", "Remove Redaction"), action: #selector(removeRedaction(_:)),
+                              keyEquivalent: "")
+        item.target = self
+        item.representedObject = redaction.id
+        menu.addItem(item)
+        return menu
+    }
+
+    @objc private func removeRedaction(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? Redaction.ID else { return }
+        pdfDocument?.perform(loc("Schwärzung entfernen", "Remove Redaction")) { try $0.removeRedaction(id) }
+    }
+
+    /// Eine Anmerkung, die eine Schwärzung berührt, käme nicht in die Datei; sie entsteht deshalb gar nicht erst.
+    private func refusesRedacted(_ annotations: [(annotation: PageAnnotation, page: PageRef.ID)]) -> Bool {
+        let touches = annotations.contains { entry in
+            model.working.plan.page(withID: entry.page)?.isRedacted(entry.annotation.bounds) == true
+        }
+        guard touches, let window else { return touches }
+        let alert = NSAlert()
+        alert.messageText = loc("Hier ist geschwärzt.", "This area is redacted.")
+        alert.informativeText = loc(
+            "Anmerkungen, die eine Schwärzung berühren, werden nicht gespeichert. Wählen Sie eine andere Stelle.",
+            "Annotations that touch a redaction are not saved. Choose another spot.")
+        alert.beginSheetModal(for: window)
+        return true
+    }
+
+    /// Schwärzt den Suchbegriff im ganzen Dokument. Auf gescannten Seiten wird er vorher im Bild gesucht.
+    func redactAllMatches() {
+        formFiller.finishEditing()
+        guard recognitionTask == nil, signaturePlacer.finished(), let pdfDocument, !model.searchQuery.isEmpty else { return }
+        let pages = model.searchResults.compactMap { model.page(at: $0.pageIndex) }
+        guard confirmSigned(pages) else { return }
+        let draft = model.working.redactAllDraft(matching: model.searchQuery)
+        guard draft.scanCount > 0 else { return finishRedactAll(draft, located: [:]) }
+        model.recognitionProgress = (0, draft.scanCount)
+        recognitionTask = Task { [weak self] in
+            let result: Result<[PageRef.ID: [CGRect]], Error>
+            do {
+                result = .success(try await draft.locate { done, total in
+                    await MainActor.run { self?.model.recognitionProgress = (done, total) }
+                })
+            } catch {
+                result = .failure(error)
+            }
+            guard let self else { return }
+            self.recognitionTask = nil
+            self.model.recognitionProgress = nil
+            switch result {
+            case let .success(located): self.finishRedactAll(draft, located: located)
+            case .failure(is CancellationError): break
+            case let .failure(error): pdfDocument.presentErrorSheet(error)
+            }
+        }
+    }
+
+    private func finishRedactAll(_ draft: RedactAllDraft, located: [PageRef.ID: [CGRect]]) {
+        var result: RedactAllResult?
+        pdfDocument?.perform(loc("Alle Treffer schwärzen", "Redact All Matches")) {
+            result = try $0.redactAll(draft, located: located)
+        }
+        guard let result, let window else { return }
+        let alert = NSAlert()
+        alert.messageText = switch result.added {
+        case 0: loc("Es gibt nichts weiter zu schwärzen.", "There is nothing more to redact.")
+        case 1: loc("Eine Stelle geschwärzt.", "One place redacted.")
+        default: loc("\(result.added) Stellen geschwärzt.", "\(result.added) places redacted.")
+        }
+        var details: [String] = []
+        if !result.scannedPages.isEmpty {
+            let pages = SaveFlow.list(result.scannedPages)
+            details.append(loc("Gescannt: \(pages). Bitte sehen Sie dort nach, ob jede Stelle ganz überdeckt ist.",
+                               "Scanned: \(pages). Please check there that every place is completely covered."))
+        }
+        if !result.uncertainPages.isEmpty {
+            let pages = SaveFlow.list(result.uncertainPages)
+            details.append(loc("Auf \(pages) waren nicht alle Treffer im Bild zu finden.",
+                               "On \(pages), not all matches could be found in the image."))
+        }
+        if !result.pagesWithoutText.isEmpty {
+            let pages = SaveFlow.list(result.pagesWithoutText)
+            details.append(loc("Nicht durchsucht, weil ohne Text: \(pages).", "Not searched because they have no text: \(pages)."))
+        }
+        details.append(loc("Andere Schreibweisen und getrennte Wörter findet die Suche nicht.",
+                           "The search does not find other spellings or hyphenated words."))
+        alert.informativeText = details.joined(separator: "\n\n")
+        alert.beginSheetModal(for: window)
+    }
+}
+
 // MARK: - Anmerkungen
 
 extension DocumentWindowController {
@@ -622,7 +759,8 @@ extension DocumentWindowController {
         default:
             break
         }
-        guard let pdfDocument, let id = model.working.preview.pageID(of: page) else { return }
+        guard let pdfDocument, let id = model.working.preview.pageID(of: page), !refusesRedacted([(annotation, id)])
+        else { return }
         pdfDocument.perform(loc("Anmerkung hinzufügen", "Add Annotation")) { working in
             try working.change { try $0.addAnnotation(annotation, to: id) }
         }
@@ -641,7 +779,7 @@ extension DocumentWindowController {
             additions.append((PageAnnotation(kind: .markup(style, lines: rects.map(PageRect.init)),
                                              color: model.annotationColor, lineWidth: 1), id))
         }
-        guard !additions.isEmpty else { return }
+        guard !additions.isEmpty, !refusesRedacted(additions) else { return }
         let name = switch style {
         case .highlight: loc("Markieren", "Highlight")
         case .underline: loc("Unterstreichen", "Underline")
@@ -795,6 +933,11 @@ extension DocumentWindowController {
     /// Übernimmt eine geänderte Anmerkung. Eine aus der Datei wird dabei durch die eigene Fassung ersetzt und bleibt
     /// ausgewählt.
     private func apply(_ annotation: PageAnnotation, to selection: AnnotationSelection, name: String) {
+        let page: PageRef.ID? = switch selection {
+        case let .own(id): model.working.plan.annotation(withID: id)?.page.id
+        case let .source(ref): ref.page
+        }
+        if let page, refusesRedacted([(annotation, page)]) { return }
         switch selection {
         case .own:
             pdfDocument?.perform(name) { try $0.changeAnnotation(annotation) }

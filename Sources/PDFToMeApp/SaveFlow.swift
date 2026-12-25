@@ -18,15 +18,18 @@ enum SaveFlow {
     static func saveCopy(of document: PDFToMeDocument, window: NSWindow, reportResult: Bool = true,
                          reduceImages: Bool = false) -> Bool {
         guard let working = document.working else { return false }
-        let baseName = reduceImages ? FileNaming.reducedBaseName(forOriginal: working.displayName)
-                                    : FileNaming.editedBaseName(forOriginal: working.displayName)
+        guard confirmRedactions(in: working, pages: working.plan.pages.map(\.id)) else { return false }
+        let baseName = working.plan.hasRedactions
+            ? FileNaming.redactedBaseName(forOriginal: working.displayName, reduced: reduceImages)
+            : reduceImages ? FileNaming.reducedBaseName(forOriginal: working.displayName)
+                           : FileNaming.editedBaseName(forOriginal: working.displayName)
         guard let (result, sizes) = save(working.plan, contents: working.contents, folder: working.defaultFolder,
                                          baseName: baseName, textLayers: working.recognitionCache,
                                          reduceImages: reduceImages, window: window)
         else { return false }
         document.updateChangeCount(.changeCleared)
         working.discardSession()
-        if reportResult { report([result], sizes: sizes, window: window) }
+        if reportResult { report([result], sizes: sizes, redacted: working.plan.hasRedactions, window: window) }
         return true
     }
 
@@ -35,10 +38,12 @@ enum SaveFlow {
         do {
             let plan = try working.plan.extracting(ids)
             let positions = ids.compactMap { working.plan.position(of: $0) }
-            let baseName = Splitter.extractBaseName(stem: working.stem, positions: positions)
+            guard confirmRedactions(in: working, pages: ids) else { return }
+            let baseName = Splitter.extractBaseName(stem: working.stem, positions: positions,
+                                                    redacted: plan.hasRedactions)
             if let (result, _) = save(plan, contents: working.contents, folder: working.defaultFolder,
                                       baseName: baseName, textLayers: working.recognitionCache, window: window) {
-                report([result], window: window)
+                report([result], redacted: plan.hasRedactions, window: window)
             }
         } catch {
             showError(error, window: window)
@@ -47,7 +52,9 @@ enum SaveFlow {
 
     /// Teilt das Dokument; jeder Teil wird einzeln gespeichert und das Ergebnis gesammelt gemeldet.
     static func split(_ working: WorkingDocument, into parts: [SplitPart], window: NSWindow) {
-        guard var options = writeOptions(for: working.plan, window: window),
+        let ids = parts.flatMap { working.plan.pages[($0.first - 1)..<$0.last] }.map(\.id)
+        guard confirmRedactions(in: working, pages: ids),
+              var options = writeOptions(for: working.plan, window: window),
               let folder = folder(working.defaultFolder, window: window)
         else { return }
         options.textLayers = working.recognitionCache
@@ -65,7 +72,56 @@ enum SaveFlow {
                 failures.append(label + reason(error))
             }
         }
-        report(saved, failures: failures, window: window)
+        report(saved, failures: failures, redacted: working.plan.hasRedactions, window: window)
+    }
+
+    // MARK: Schwärzen
+
+    /// Nennt vor dem Speichern Stellen, an denen geschwärzter Text noch steht. `false`, wenn nicht gespeichert werden soll.
+    private static func confirmRedactions(in working: WorkingDocument, pages: [PageRef.ID]) -> Bool {
+        guard working.plan.hasRedactions else { return true }
+        let review = RedactionReview(working, pages: pages)
+        guard !review.isEmpty else { return true }
+        let alert = NSAlert()
+        var details: [String] = []
+        if review.findings.isEmpty {
+            alert.messageText = loc("Bitte prüfen Sie die Schwärzungen selbst.", "Please check the redactions yourself.")
+        } else {
+            alert.alertStyle = .warning
+            alert.messageText = loc("Geschwärzter Text steht noch an anderer Stelle.",
+                                    "Redacted text still appears elsewhere.")
+            let shown = review.findings.prefix(8).map { finding in
+                let term = finding.term.count > 40 ? finding.term.prefix(40) + "…" : finding.term[...]
+                return loc("„\(term)“: \(finding.place.label)", "“\(term)”: \(finding.place.label)")
+            }
+            let more = review.findings.count - shown.count
+            details.append(shown.joined(separator: "\n")
+                + (more > 0 ? "\n" + loc("und \(more) weitere", "and \(more) more") : ""))
+            details.append(loc("Diese Stellen bleiben lesbar, wenn Sie jetzt speichern.",
+                               "These places stay readable if you save now."))
+        }
+        if !review.uncheckedPages.isEmpty {
+            let pages = Self.list(review.uncheckedPages)
+            details.append(loc("Auf \(pages) liegt unter einer Schwärzung ein Bild oder Scan. Ob derselbe Text noch an anderer "
+                                   + "Stelle steht, kann die App dort nicht prüfen.",
+                               "On \(pages), a redaction covers an image or scan. The app cannot check there whether the same "
+                                   + "text also appears elsewhere."))
+        }
+        alert.informativeText = details.joined(separator: "\n\n")
+        alert.addButton(withTitle: loc("Abbrechen", "Cancel"))
+        let save = alert.addButton(withTitle: review.findings.isEmpty ? loc("Speichern", "Save")
+                                                                     : loc("Trotzdem speichern", "Save Anyway"))
+        if review.findings.isEmpty {
+            alert.buttons[0].keyEquivalent = "\u{1b}"
+            save.keyEquivalent = "\r"
+        }
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    /// „Seite 3“ oder „Seiten 1, 4, 7 …“.
+    static func list(_ pages: [Int]) -> String {
+        let numbers = pages.prefix(12).map(String.init).joined(separator: ", ") + (pages.count > 12 ? " …" : "")
+        return pages.count == 1 ? loc("Seite \(numbers)", "page \(numbers)") : loc("Seiten \(numbers)", "pages \(numbers)")
     }
 
     // MARK: Ablauf
@@ -157,7 +213,7 @@ enum SaveFlow {
     // MARK: Meldungen
 
     private static func report(_ saved: [SaveResult], failures: [String] = [], sizes: SizeComparison? = nil,
-                               window: NSWindow) {
+                               redacted: Bool = false, window: NSWindow) {
         let alert = NSAlert()
         let names = saved.map { "„\($0.url.lastPathComponent)“" }
         let namesEN = saved.map { "“\($0.url.lastPathComponent)”" }
@@ -179,7 +235,11 @@ enum SaveFlow {
         }
         let warnings = saved.flatMap(\.warnings).map(\.message)
         if !warnings.isEmpty { details.append(warnings.joined(separator: "\n")) }
-        details.append(loc("Ihr Original ist unverändert.", "Your original is unchanged."))
+        details.append(redacted && !saved.isEmpty
+            ? loc("Ihr Original ist unverändert und enthält die geschwärzten Stellen weiterhin. Geben Sie nur die neue Datei "
+                      + "weiter.",
+                  "Your original is unchanged and still contains the redacted content. Only share the new file.")
+            : loc("Ihr Original ist unverändert.", "Your original is unchanged."))
         alert.informativeText = details.joined(separator: "\n\n")
         alert.addButton(withTitle: loc("OK", "OK"))
         if !saved.isEmpty { alert.addButton(withTitle: loc("Im Finder zeigen", "Show in Finder")) }

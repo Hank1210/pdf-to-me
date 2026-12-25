@@ -3,7 +3,7 @@ import PDFToMeCore
 
 /// Werkzeuge der Anmerkungsleiste.
 enum AnnotationTool: String, CaseIterable, Identifiable {
-    case select, highlight, underline, strikeOut, note, ink, rectangle, ellipse, textBox
+    case select, highlight, underline, strikeOut, note, ink, rectangle, ellipse, textBox, redact
 
     var id: String { rawValue }
 
@@ -18,6 +18,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .rectangle: loc("Rechteck", "Rectangle")
         case .ellipse: loc("Ellipse", "Ellipse")
         case .textBox: loc("Textbox", "Text Box")
+        case .redact: loc("Schwärzen", "Redact")
         }
     }
 
@@ -32,6 +33,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         case .rectangle: "rectangle"
         case .ellipse: "circle"
         case .textBox: "character.textbox"
+        case .redact: "rectangle.fill"
         }
     }
 
@@ -45,7 +47,7 @@ enum AnnotationTool: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Werkzeuge, die mit der Maus auf der Seite zeichnen (statt Text auszuwählen).
+    /// Werkzeuge, die mit der Maus auf der Seite zeichnen (statt Text auszuwählen). „Schwärzen“ kann beides.
     var draws: Bool {
         switch self {
         case .note, .ink, .rectangle, .ellipse, .textBox: true
