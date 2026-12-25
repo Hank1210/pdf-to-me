@@ -54,11 +54,29 @@ enum SessionRecovery {
             NSDocumentController.shared.addDocument(document)
             document.makeWindowControllers()
             document.showWindows()
+            reportLostSignatures(session, in: working)
             return true
         } catch {
             NSAlert(error: error).runModal()
             return false
         }
+    }
+
+    /// Unterschriften werden nicht gesichert (PRIVACY.md). Sagt, auf welchen Seiten sie jetzt fehlen.
+    private static func reportLostSignatures(_ session: RestoredSession, in working: WorkingDocument) {
+        let pages = working.plan.pages.enumerated()
+            .filter { session.pagesWithLostSignatures.contains($0.element.id) }.map { "\($0.offset + 1)" }
+        guard !pages.isEmpty else { return }
+        let list = pages.joined(separator: ", ")
+        let alert = NSAlert()
+        alert.messageText = loc("Bitte unterschreiben Sie „\(working.displayName)“ noch einmal.",
+                                "Please sign “\(working.displayName)” again.")
+        alert.informativeText = loc(
+            "Unterschriften sichert PDF to me zu Ihrem Schutz nicht. Alle anderen Änderungen sind wieder da. "
+                + (pages.count == 1 ? "Die Unterschrift fehlt auf Seite \(list)." : "Unterschriften fehlen auf den Seiten \(list)."),
+            "To protect you, PDF to me does not back up signatures. All other changes are back. "
+                + (pages.count == 1 ? "The signature is missing on page \(list)." : "Signatures are missing on pages \(list)."))
+        alert.runModal()
     }
 
     private enum Outcome { case `continue`, discard }

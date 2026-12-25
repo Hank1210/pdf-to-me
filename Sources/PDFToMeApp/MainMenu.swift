@@ -22,6 +22,7 @@ import PDFToMeCore
     func recognizeTextInDocument(_ sender: Any?)
     func recognizeTextOnSelectedPages(_ sender: Any?)
     func toggleAnnotationTools(_ sender: Any?)
+    func addSignature(_ sender: Any?)
 }
 
 /// Das Hauptmenü, im Code aufgebaut (die App hat keine Nib-Dateien). Alle Texte zweisprachig über `loc`.
@@ -98,6 +99,9 @@ enum MainMenu {
         menu.addItem(item(loc("Alles auswählen", "Select All"), #selector(NSText.selectAll(_:)), "a"))
         menu.addItem(.separator())
         menu.addItem(item(loc("Suchen …", "Find…"), #selector(DocumentActions.focusSearch(_:)), "f"))
+        menu.addItem(.separator())
+        menu.addItem(item(loc("Unterschrift hinzufügen …", "Add Signature…"),
+                          #selector(DocumentActions.addSignature(_:))))
         return menu
     }
 

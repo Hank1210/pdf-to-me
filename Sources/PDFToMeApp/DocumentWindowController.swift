@@ -6,12 +6,15 @@ import SwiftUI
 
 /// Das Dokumentfenster: Seitenleiste (SwiftUI) und `PDFView`, dazu Werkzeugleiste und Menüaktionen.
 final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSSearchFieldDelegate,
-    NSMenuItemValidation, NSToolbarItemValidation, DocumentActions, PDFViewZoom, PageCommands, AnnotationInput {
+    NSMenuItemValidation, NSToolbarItemValidation, DocumentActions, PDFViewZoom, PageCommands, AnnotationInput,
+    SignatureInput {
     private let model: DocumentViewModel
     private let pdfView = AnnotatingPDFView()
     private var annotationBar: NSView?
     private var formBar: NSView?
     private let formFiller: FormFiller
+    private var signatureBar: NSView?
+    private let signaturePlacer: SignaturePlacer
     private let splitViewController = NSSplitViewController()
     private var searchItem: NSSearchToolbarItem?
     private var pageObserver: NSObjectProtocol?
@@ -19,6 +22,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
     init(document: PDFToMeDocument, working: WorkingDocument) {
         model = DocumentViewModel(working: working)
         formFiller = FormFiller(pdfView: pdfView, model: model, document: document)
+        signaturePlacer = SignaturePlacer(pdfView: pdfView, model: model)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -39,12 +43,20 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
             self?.model.previewDidChange()
             self?.showAnnotationSelection()
             self?.showForm()
+            self?.signaturePlacer.previewDidChange()
         }
         model.onColorPicked = { [weak self] color in self?.recolorSelectedAnnotation(color) }
         model.onToolLeftSelection = { [weak self] in self?.selectAnnotation(nil) }
         model.pdfView = pdfView
         model.commands = self
         document.formFiller = formFiller
+        document.signaturePlacer = signaturePlacer
+        signaturePlacer.onConfirm = { [weak self] in self?.setSignature($0, on: $1) ?? true }
+        model.onPlacingChanged = { [weak self] in
+            guard let self else { return }
+            self.signatureBar?.isHidden = !self.model.isPlacingSignature
+            self.window?.toolbar?.validateVisibleItems()
+        }
         showForm()
         shouldCascadeWindows = true
     }
@@ -68,6 +80,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         pdfView.displaysPageBreaks = true
         pdfView.input = self
         pdfView.form = formFiller
+        pdfView.signing = self
         pageObserver = NotificationCenter.default.addObserver(
             forName: .PDFViewPageChanged, object: pdfView, queue: .main
         ) { [weak self] _ in
@@ -98,12 +111,23 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         })
         formBar.setContentHuggingPriority(.required, for: .vertical)
         self.formBar = formBar
-        let stack = NSStackView(views: [bar, formBar, pdfView])
+        let signatureBar = NSHostingView(rootView: SignatureBar(
+            model: model, confirm: { [weak self] in self?.signaturePlacer.confirm() },
+            cancel: { [weak self] in self?.signaturePlacer.end() }))
+        signatureBar.isHidden = true
+        signatureBar.setContentHuggingPriority(.required, for: .vertical)
+        // Die Breite gibt das Fenster vor: Leer oder mit langem Text würde die Leiste es sonst schmaler oder breiter ziehen.
+        signatureBar.sizingOptions = [.intrinsicContentSize]
+        signatureBar.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        signatureBar.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        self.signatureBar = signatureBar
+        let stack = NSStackView(views: [bar, signatureBar, formBar, pdfView])
         stack.orientation = .vertical
         stack.spacing = 0
         stack.alignment = .leading
         stack.distribution = .fill
         bar.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        signatureBar.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         formBar.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         pdfView.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         pdfView.setContentHuggingPriority(.defaultLow, for: .vertical)
@@ -136,6 +160,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         static let split = NSToolbarItem.Identifier("split")
         static let recognize = NSToolbarItem.Identifier("recognize")
         static let annotate = NSToolbarItem.Identifier("annotate")
+        static let sign = NSToolbarItem.Identifier("sign")
         static let save = NSToolbarItem.Identifier("save")
     }
 
@@ -151,8 +176,8 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.toggleSidebar, .sidebarTrackingSeparator, ItemID.rotateLeft, ItemID.rotateRight, ItemID.insert,
-         ItemID.split, ItemID.recognize, ItemID.annotate, .flexibleSpace, ItemID.zoomOut, ItemID.zoomIn, ItemID.twoPages, .space, ItemID.save,
-         ItemID.search]
+         ItemID.split, ItemID.recognize, ItemID.annotate, ItemID.sign, .flexibleSpace, ItemID.zoomOut, ItemID.zoomIn,
+         ItemID.twoPages, .space, ItemID.save, ItemID.search]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -187,6 +212,8 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         case ItemID.annotate:
             return button(identifier, loc("Anmerkungen", "Annotate"), "highlighter",
                           #selector(toggleAnnotationTools(_:)))
+        case ItemID.sign:
+            return button(identifier, loc("Unterschrift", "Signature"), "signature", #selector(addSignature(_:)))
         case ItemID.save:
             return button(identifier, loc("Als Kopie speichern", "Save as Copy"), "square.and.arrow.down",
                           #selector(saveCopy(_:)))
@@ -221,8 +248,9 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         switch item.itemIdentifier {
         case ItemID.zoomIn: return pdfView.canZoomIn
         case ItemID.zoomOut: return pdfView.canZoomOut
-        case ItemID.rotateLeft, ItemID.rotateRight, ItemID.split, ItemID.save, ItemID.annotate:
-            return !model.pageIDs.isEmpty
+        case ItemID.rotateLeft, ItemID.rotateRight: return !model.pageIDs.isEmpty
+        case ItemID.split, ItemID.save, ItemID.annotate, ItemID.sign:
+            return !model.pageIDs.isEmpty && !signaturePlacer.isPlacing
         case ItemID.recognize: return !model.pageIDs.isEmpty && recognitionTask == nil
         default: return true
         }
@@ -292,6 +320,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
     /// Druckt nur die gewählten Seiten in Dokumentreihenfolge (README: „selected pages“).
     func printPages(_ ids: [PageRef.ID]) {
         formFiller.finishEditing()
+        guard signaturePlacer.finished() else { return }
         guard let window, let pdfDocument, let working = pdfDocument.working, !ids.isEmpty else { return }
         do {
             let selection = try working.plan.extracting(ids)
@@ -411,6 +440,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
     private func afterRecognition(_ action: @escaping () -> Void) {
         // Alles, was speichert, kommt hier vorbei: Eine laufende Eingabe gehört dazu.
         formFiller.finishEditing()
+        guard signaturePlacer.finished() else { return }
         guard let working = pdfDocument?.working, recognitionTask == nil else {
             if recognitionTask != nil { NSSound.beep() }
             return
@@ -463,18 +493,18 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
             menuItem.title = model.selection != nil ? loc("Anmerkung löschen", "Delete Annotation")
                                                     : loc("Seiten löschen", "Delete Pages")
             return hasPages
-        case #selector(rotateLeft(_:)), #selector(rotateRight(_:)),
-             #selector(extractSelectedPages(_:)), #selector(printSelectedPages(_:)):
+        case #selector(rotateLeft(_:)), #selector(rotateRight(_:)):
             return hasPages
-        case #selector(saveCopy(_:)), #selector(saveReduced(_:)), #selector(splitDocument(_:)):
-            return hasPages
+        case #selector(saveCopy(_:)), #selector(saveReduced(_:)), #selector(splitDocument(_:)),
+             #selector(extractSelectedPages(_:)), #selector(printSelectedPages(_:)), #selector(addSignature(_:)):
+            return hasPages && !signaturePlacer.isPlacing
         case #selector(recognizeTextInDocument(_:)), #selector(recognizeTextOnSelectedPages(_:)):
             return hasPages && recognitionTask == nil
         case #selector(toggleTwoPages(_:)):
             menuItem.state = pdfView.displayMode == .twoUpContinuous ? .on : .off
         case #selector(toggleAnnotationTools(_:)):
             menuItem.state = model.annotating ? .on : .off
-            return hasPages || model.annotating
+            return (hasPages || model.annotating) && !signaturePlacer.isPlacing
         case #selector(showThumbnails(_:)):
             menuItem.state = model.sidebarMode == .thumbnails ? .on : .off
         case #selector(showOutline(_:)):
@@ -491,6 +521,73 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
             break
         }
         return true
+    }
+}
+
+// MARK: - Unterschrift
+
+extension DocumentWindowController {
+    var isPlacingSignature: Bool { signaturePlacer.isPlacing }
+
+    func movePlacedSignature(to point: CGPoint) {
+        signaturePlacer.move(centerTo: point)
+        signaturePlacer.focus()
+    }
+
+    func addSignature(_ sender: Any?) {
+        guard let window, !model.pageIDs.isEmpty, !signaturePlacer.isPlacing else { return }
+        formFiller.finishEditing()
+        if model.annotating { toggleAnnotationTools(nil) }
+        var sheet: NSViewController?
+        let close = { if let sheet { window.contentViewController?.dismiss(sheet) } }
+        let view = SignatureSheet(
+            onPlace: { [weak self] artwork in
+                SignatureMemory.last = artwork
+                close()
+                // Erst wenn der Dialog zu ist: Danach gehört der Fokus der Unterschrift.
+                DispatchQueue.main.async { self?.signaturePlacer.begin(artwork) }
+            },
+            onCancel: { close() })
+        let controller = NSHostingController(rootView: view)
+        sheet = controller
+        window.contentViewController?.presentAsSheet(controller)
+    }
+
+    /// Setzt eine bestätigte Unterschrift. `false`, wenn weiter platziert werden soll.
+    private func setSignature(_ signature: PlacedSignature, on page: PageRef.ID) -> Bool {
+        guard formFiller.confirmSigned(page, button: loc("Trotzdem unterschreiben", "Sign Anyway")) else { return false }
+        if model.working.isCovered(signature, on: page) {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = loc("Hier wäre die Unterschrift verdeckt.", "The signature would be covered here.")
+            alert.informativeText = loc(
+                "An dieser Stelle liegt ein Formularfeld oder eine Anmerkung der Datei. In der gespeicherten Kopie liegt "
+                    + "es über der Unterschrift und verdeckt sie ganz oder teilweise, auch wenn sie hier zu sehen ist.",
+                "A form field or an annotation of the file is at this spot. In the saved copy it lies on top of the "
+                    + "signature and covers all or part of it, even though you can see the signature here.")
+            alert.addButton(withTitle: loc("Andere Stelle wählen", "Choose Another Spot"))
+            alert.addButton(withTitle: loc("Trotzdem hinzufügen", "Add Anyway"))
+            guard alert.runModal() == .alertSecondButtonReturn else { return false }
+        }
+        signaturePlacer.end()
+        pdfDocument?.perform(loc("Unterschrift hinzufügen", "Add Signature")) { try $0.placeSignature(signature, on: page) }
+        return true
+    }
+
+    func menu(for signature: PlacedSignature) -> NSMenu? {
+        guard !signaturePlacer.isPlacing else { return nil }
+        let menu = NSMenu()
+        let item = NSMenuItem(title: loc("Unterschrift entfernen", "Remove Signature"),
+                              action: #selector(removeSignature(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = signature.id
+        menu.addItem(item)
+        return menu
+    }
+
+    @objc private func removeSignature(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? PlacedSignature.ID else { return }
+        pdfDocument?.perform(loc("Unterschrift entfernen", "Remove Signature")) { try $0.removeSignature(id) }
     }
 }
 

@@ -90,9 +90,13 @@ final class FormFiller: NSObject, FormInput, NSTextViewDelegate {
         document?.perform(loc("Feld ausfüllen", "Fill In Field")) { try $0.fill(ref, with: value) }
     }
 
-    /// Warnt einmal je signierter Datei. `false` bei Abbruch.
     private func confirmSigned(_ ref: FormFieldRef) -> Bool {
-        guard let source = working.plan.page(withID: ref.page)?.source, working.form(of: source)?.isSigned == true,
+        confirmSigned(ref.page, button: loc("Trotzdem ausfüllen", "Fill In Anyway"))
+    }
+
+    /// Warnt einmal je signierter Datei, bevor sie sich ändert. `false` bei Abbruch.
+    func confirmSigned(_ page: PageRef.ID, button: String) -> Bool {
+        guard let source = working.plan.page(withID: page)?.source, working.isDigitallySigned(page),
               !confirmedSigned.contains(source)
         else { return true }
         let alert = NSAlert()
@@ -101,7 +105,7 @@ final class FormFiller: NSObject, FormInput, NSTextViewDelegate {
         alert.informativeText = loc(
             "Die gespeicherte Kopie hat danach keine gültige Signatur mehr. Ihr Original bleibt unverändert und signiert.",
             "The saved copy will no longer have a valid signature. Your original stays unchanged and signed.")
-        alert.addButton(withTitle: loc("Trotzdem ausfüllen", "Fill In Anyway"))
+        alert.addButton(withTitle: button)
         alert.addButton(withTitle: loc("Abbrechen", "Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return false }
         confirmedSigned.insert(source)
@@ -205,7 +209,7 @@ final class FormFiller: NSObject, FormInput, NSTextViewDelegate {
                         undoManager: UndoManager())
         pdfView.clipsToBounds = true
         pdfView.addSubview(frame)
-        observe(pdfView)
+        observers = pdfView.observeGeometry { [weak self] in self?.placeEditor() }
         placeEditor()
         pdfView.window?.makeFirstResponder(text)
         text.selectAll(nil)
@@ -291,21 +295,6 @@ final class FormFiller: NSObject, FormInput, NSTextViewDelegate {
         editor.text.minSize = frame.size
         if isMultiline { editor.text.frame.size.width = editor.scroll.contentSize.width }
         editor.text.sizeToFit()
-    }
-
-    private func observe(_ pdfView: PDFView) {
-        var sources: [(Notification.Name, Any)] = [(.PDFViewScaleChanged, pdfView),
-                                                   (.PDFViewDisplayModeChanged, pdfView)]
-        if let clip = pdfView.documentView?.enclosingScrollView?.contentView {
-            clip.postsBoundsChangedNotifications = true
-            clip.postsFrameChangedNotifications = true
-            sources += [(NSView.boundsDidChangeNotification, clip), (NSView.frameDidChangeNotification, clip)]
-        }
-        observers = sources.map { name, object in
-            NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.placeEditor() }
-            }
-        }
     }
 
     private static func color(_ rgb: [CGFloat]) -> NSColor? {

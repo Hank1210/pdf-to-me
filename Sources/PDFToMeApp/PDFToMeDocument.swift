@@ -17,6 +17,8 @@ final class PDFToMeDocument: NSDocument {
 
     /// Das Formularfeld, in das gerade getippt wird; seine Eingabe steht erst nach `finishEditing` im Plan.
     weak var formFiller: FormFiller?
+    /// Eine Unterschrift, die gerade platziert wird und noch nicht im Plan steht.
+    weak var signaturePlacer: SignaturePlacer?
 
     /// Auch eine noch nicht übernommene Eingabe zählt, damit beim Schließen und Beenden gefragt wird.
     override var isDocumentEdited: Bool { super.isDocumentEdited || formFiller?.hasPendingInput == true }
@@ -114,6 +116,8 @@ final class PDFToMeDocument: NSDocument {
     override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?,
                            contextInfo: UnsafeMutableRawPointer?) {
         formFiller?.finishEditing()
+        // Nicht bestätigt, also nicht hinzugefügt.
+        signaturePlacer?.end()
         let answer: (Bool) -> Void = { [self] shouldClose in
             Self.callBack(delegate, shouldCloseSelector, document: self, shouldClose, contextInfo)
         }
@@ -160,6 +164,12 @@ final class PDFToMeDocument: NSDocument {
     }
 
     // MARK: Drucken
+
+    /// Solange eine Unterschrift platziert wird, fehlte sie im Ausdruck; erst bestätigen oder abbrechen.
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(printDocument(_:)), signaturePlacer?.isPlacing == true { return false }
+        return super.validateUserInterfaceItem(item)
+    }
 
     override func printOperation(withSettings printSettings: [NSPrintInfo.AttributeKey: Any]) throws
         -> NSPrintOperation {

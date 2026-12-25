@@ -38,6 +38,11 @@ final class DocumentViewModel {
     }
     @ObservationIgnored var onToolLeftSelection: (() -> Void)?
     var annotationColor: AnnotationColor = .yellow
+    /// Eine Unterschrift liegt auf der Seite und ist noch nicht bestätigt.
+    var isPlacingSignature = false {
+        didSet { if isPlacingSignature != oldValue { onPlacingChanged?() } }
+    }
+    @ObservationIgnored var onPlacingChanged: (() -> Void)?
     /// Die ausgewählte Anmerkung (Werkzeug „Auswählen“).
     var selection: AnnotationSelection?
     /// Die ausgewählte eigene Anmerkung, `nil` ohne Auswahl oder bei einer aus der Datei.

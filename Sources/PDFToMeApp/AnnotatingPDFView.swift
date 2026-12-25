@@ -44,6 +44,16 @@ protocol FormInput: AnyObject {
     func finishEditing()
 }
 
+/// Empfänger der Klicks rund um Unterschriften.
+@MainActor
+protocol SignatureInput: AnyObject {
+    /// Eine Unterschrift wird gerade platziert; Klicks auf die Seite setzen sie an eine andere Stelle.
+    var isPlacingSignature: Bool { get }
+    func movePlacedSignature(to point: CGPoint)
+    /// Menü einer gesetzten Unterschrift. `nil`, wenn sie sich gerade nicht entfernen lässt.
+    func menu(for signature: PlacedSignature) -> NSMenu?
+}
+
 /// `PDFView` mit Zeichenwerkzeugen. Ohne Anmerkungsmodus verhält sie sich wie eine normale `PDFView`.
 ///
 /// Gezeichnet wird in Seitenkoordinaten (`convert(_:to:)`); so stimmt das Ergebnis bei jeder Drehung und jedem
@@ -52,6 +62,7 @@ protocol FormInput: AnyObject {
 final class AnnotatingPDFView: PDFView {
     weak var input: AnnotationInput?
     weak var form: FormInput?
+    weak var signing: SignatureInput?
 
     /// Standardgröße einer Textbox, wenn nur geklickt statt gezogen wurde, in Punkt der Anzeige.
     private static let defaultTextBox = CGSize(width: 200, height: 40)
@@ -76,6 +87,11 @@ final class AnnotatingPDFView: PDFView {
     override func mouseDown(with event: NSEvent) {
         ignoresMouse = false
         let location = convert(event.locationInWindow, from: nil)
+        if signing?.isPlacingSignature == true {
+            ignoresMouse = true
+            signing?.movePlacedSignature(to: location)
+            return
+        }
         // Vor dem Übernehmen bestimmen: Danach ist die Vorschau neu.
         let clickedField = field(at: location)
         form?.finishEditing()
@@ -87,6 +103,7 @@ final class AnnotatingPDFView: PDFView {
                 form?.click(clickedField)
                 return
             }
+            if showSignatureMenu(at: location) { return }
             passMouseDown(event)
             return
         }
@@ -196,6 +213,27 @@ final class AnnotatingPDFView: PDFView {
         super.mouseDown(with: event)
     }
 
+    // MARK: Gesetzte Unterschriften
+
+    private func signatureMenu(at viewPoint: CGPoint) -> NSMenu? {
+        guard let page = page(for: viewPoint, nearest: false),
+              let hit = page.previewSignature(at: convert(viewPoint, to: page))
+        else { return nil }
+        return signing?.menu(for: hit.signature)
+    }
+
+    /// Klick auf eine gesetzte Unterschrift: Sie lässt sich nur entfernen, nicht verschieben.
+    private func showSignatureMenu(at viewPoint: CGPoint) -> Bool {
+        guard let menu = signatureMenu(at: viewPoint) else { return false }
+        ignoresMouse = true
+        menu.popUp(positioning: nil, at: viewPoint, in: self)
+        return true
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        signatureMenu(at: convert(event.locationInWindow, from: nil)) ?? super.menu(for: event)
+    }
+
     // MARK: Kommentare lesen
 
     /// Zeigt den Text eines Kommentars an der Stelle in einem kleinen Fenster. `false`, wenn dort keiner ist.
@@ -241,6 +279,7 @@ final class AnnotatingPDFView: PDFView {
             }
             // Daneben geklickt: Auswahl aufheben, sonst normale Textauswahl.
             input?.selectAnnotation(nil)
+            if showSignatureMenu(at: viewPoint) { return }
             passMouseDown(event)
             return
         }
