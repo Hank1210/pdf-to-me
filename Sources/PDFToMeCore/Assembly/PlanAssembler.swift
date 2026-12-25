@@ -77,12 +77,13 @@ public enum PlanAssembler {
     public static func assemble(
         _ plan: DocumentPlan, contents: SourceContents, drawsFilledFields: Bool = true
     ) throws -> AssembledDocument {
+        let plan = try Redacting.applied(to: plan, contents: contents)
         let contents = try FormFilling.filled(plan, contents: contents)
         let document = PDFDocument()
         var imagePages: [SourceFile.ID: PDFPage] = [:]
         // Quellseite (als Objekt) → erstes Vorkommen im neuen Dokument.
         var firstCopy: [ObjectIdentifier: PDFPage] = [:]
-        var copies: [(copy: PDFPage, original: PDFPage)] = []
+        var copies: [(copy: PDFPage, original: PDFPage, removed: [Int])] = []
         // Anmerkungen der Quellen, die die Kopie nicht zeigt: als eigene übernommene und gelöschte.
         var hidden: [(page: PDFPage, annotations: [PDFAnnotation])] = []
         var mapped: [(annotation: PDFAnnotation, ref: SourceAnnotationRef, primary: Bool)] = []
@@ -105,7 +106,7 @@ public enum PlanAssembler {
                 if firstCopy[ObjectIdentifier(original)] == nil {
                     firstCopy[ObjectIdentifier(original)] = page
                 }
-                copies.append((page, original))
+                copies.append((page, original, ref.removedSourceAnnotations))
                 if let info = SourceAnnotations.info(source: source, content: content, pageIndex: ref.index),
                    SourceAnnotations.matches(original.annotations, info.entries),
                    let counterparts = SourceAnnotations.counterparts(of: original.annotations, on: page.annotations) {
@@ -113,7 +114,7 @@ public enum PlanAssembler {
                     var removed: [PDFAnnotation] = []
                     if drawsFilledFields {
                         for (index, field) in try FilledField.fields(source, content: content, pageIndex: ref.index) {
-                            guard counterparts.indices.contains(index), let widget = counterparts[index] else { continue }
+                            guard !omitted.contains(index), counterparts.indices.contains(index), let widget = counterparts[index] else { continue }
                             removed.append(widget)
                             filledFields.append((page, field))
                         }
@@ -154,8 +155,8 @@ public enum PlanAssembler {
             document.insert(page, at: document.pageCount)
         }
 
-        for (page, original) in copies {
-            remapLinks(on: page, original: original, firstCopy: firstCopy)
+        for (page, original, removed) in copies {
+            remapLinks(on: page, original: original, removed: Set(removed), firstCopy: firstCopy)
         }
         // Erst jetzt entfernen und hinzufügen: `remapLinks` erwartet auf der Kopie genau die Anmerkungen des Originals.
         for (page, parent, bounds, ref) in lostPopups {
@@ -177,6 +178,7 @@ public enum PlanAssembler {
             // Unterschriften liegen im Seiteninhalt, also unter den eigenen Anmerkungen.
             for signature in ref.signatures { page.addAnnotation(PreviewSignature(signature)) }
             for annotation in ref.annotations { page.addAnnotation(PreviewAnnotation(annotation)) }
+            for redaction in ref.redactions { page.addAnnotation(PreviewRedaction(redaction)) }
         }
         document.outlineRoot = outline(for: plan, contents: contents, document: document, firstCopy: firstCopy)
         return AssembledDocument(document: document, pageIDs: plan.pages.map(\.id), sourceAnnotations: mapped,
@@ -201,13 +203,14 @@ public enum PlanAssembler {
     /// geändert, verliert auch der Link der Quelle sein Ziel, und das Ziel einer Kopie wird erst beim ersten Zugriff
     /// und dann im falschen Dokument aufgelöst. Deshalb wird das Ziel aus der Originalseite gelesen, der kopierte
     /// Link entfernt und durch einen neuen ersetzt. Externe Links und andere Anmerkungen bleiben unberührt.
-    private static func remapLinks(on page: PDFPage, original: PDFPage, firstCopy: [ObjectIdentifier: PDFPage]) {
+    /// `removed`: Links, die ganz entfallen (unter einer Schwärzung).
+    private static func remapLinks(on page: PDFPage, original: PDFPage, removed: Set<Int>, firstCopy: [ObjectIdentifier: PDFPage]) {
         let originals = original.annotations
         // Die Kopie hat dieselben Anmerkungen in derselben Reihenfolge (plus Popups zu Notizen). Sonst lieber nichts
         // anfassen.
         guard let copied = SourceAnnotations.counterparts(of: originals, on: page.annotations) else { return }
-        for (source, counterpart) in zip(originals, copied) {
-            guard let copy = counterpart else { continue }
+        for (index, (source, counterpart)) in zip(originals, copied).enumerated() {
+            guard !removed.contains(index), let copy = counterpart else { continue }
             let destination = (source.action as? PDFActionGoTo)?.destination ?? source.destination
             guard let destination, let target = destination.page, target.document === original.document else {
                 continue

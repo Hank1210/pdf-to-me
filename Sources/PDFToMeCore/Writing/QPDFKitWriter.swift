@@ -1,4 +1,6 @@
+import DocKit
 import Foundation
+import PDFKit
 import QPDFKit
 
 /// Schreibt einen Plan mit qpdf (Ziel-Writer ab M1b).
@@ -9,6 +11,9 @@ import QPDFKit
 /// Bilder werden zuerst mit `ImagePage.pdfData` zu einer einseitigen PDF. Seiten mit Texterkennung bekommen eine
 /// unsichtbare Textebene, die qpdf über die unveränderte Seite legt. Eigene Anmerkungen kommen als echte
 /// PDF-Anmerkungen mit Erscheinungsbild dazu (`AnnotationPDF`), Eingaben in Formularfelder als Werte (`FormFilling`).
+///
+/// Einzige Ausnahme vom strukturellen Kopieren sind geschwärzte Seiten: Ihr Inhalt wird durch ein Bild ersetzt
+/// (`RedactedPage`), damit nichts vom Geschwärzten übrig bleibt.
 public struct QPDFKitWriter: PDFWriting {
     public let capabilities: WriterCapabilities = [.pageOperations]
 
@@ -24,6 +29,7 @@ public struct QPDFKitWriter: PDFWriting {
             throw WriterError.destinationExists(fileName: fileName)
         }
         guard !plan.pages.isEmpty else { throw WriterError.noPages }
+        let plan = try Redacting.applied(to: plan, contents: contents)
 
         try Self.lock.withLock {
             guard let composer = qk_composer_new() else { throw WriterError.writeFailed(fileName: fileName) }
@@ -65,9 +71,12 @@ public struct QPDFKitWriter: PDFWriting {
 
             var overlays: [TextRecognitionCache.Key: Int32] = [:]
             var signatures: [SignatureArtwork: Int32] = [:]
+            // Für geschwärzte Seiten: je Quelle eine eigene Lesung.
+            var documents: [SourceFile.ID: PDFDocument] = [:]
+            if plan.hasRedactions { qk_omit_metadata(composer) }
             for (position, page) in plan.pages.enumerated() {
                 guard let index = indices[page.source], let source = plan.source(of: page) else { continue }
-                guard page.recognizesText else {
+                guard !page.redactions.isEmpty || (page.recognizesText && !options.omitsText) else {
                     qk_add_page(composer, index, Int32(page.index), Int32(page.rotation.degrees))
                     try Self.sign(page, position: position, overlays: &signatures, composer: composer, fileName: fileName)
                     try Self.annotate(page, plan: plan, contents: contents, composer: composer, fileName: fileName)
@@ -75,16 +84,25 @@ public struct QPDFKitWriter: PDFWriting {
                 }
                 let key = TextRecognitionCache.Key(source: source, page: page)
                 if overlays[key] == nil {
-                    guard let recognized = options.textLayers?[key] else {
+                    let recognized = options.omitsText ? nil : options.textLayers?[key]
+                    guard recognized != nil || options.omitsText else {
                         throw WriterError.textNotRecognized(page: position + 1)
                     }
                     guard let size = TextLayerPage.displayedSize(of: contents[source.id], pageIndex: page.index) else {
                         throw AssemblyError.pageMissing(fileName: source.displayName, page: page.index + 1)
                     }
-                    let data = try TextLayerPage.pdfData(recognized, size: size)
+                    let data: Data
+                    if page.redactions.isEmpty {
+                        data = try TextLayerPage.pdfData(recognized ?? RecognizedPage(lines: []), size: size)
+                    } else {
+                        data = try Self.redacted(page, source: source, content: contents[source.id], position: position, key: key,
+                                                 cache: options.textLayers, documents: &documents)
+                            .pdfData(text: recognized, size: size)
+                    }
                     overlays[key] = try Self.addOverlay(data, composer: composer, fileName: fileName)
                 }
                 qk_add_page_with_overlay(composer, index, Int32(page.index), Int32(page.rotation.degrees), overlays[key]!)
+                if !page.redactions.isEmpty { qk_clear_last_page(composer) }
                 try Self.sign(page, position: position, overlays: &signatures, composer: composer, fileName: fileName)
                 try Self.annotate(page, plan: plan, contents: contents, composer: composer, fileName: fileName)
             }
@@ -116,12 +134,32 @@ public struct QPDFKitWriter: PDFWriting {
         return overlay
     }
 
+    // MARK: Schwärzen
+
+    /// Das Bild einer geschwärzten Seite, aus der Texterkennung oder neu gezeichnet.
+    private static func redacted(_ page: PageRef, source: SourceFile, content: LoadedSource.Content?,
+                                 position: Int, key: TextRecognitionCache.Key, cache: TextRecognitionCache?,
+                                 documents: inout [SourceFile.ID: PDFDocument]) throws -> RedactedPage {
+        if let known = cache?.redactedPage(key) { return known }
+        guard page.redactedSignatures.allSatisfy({ $0.artwork != nil }) else { throw WriterError.signatureMissing(page: position + 1) }
+        if documents[source.id] == nil {
+            documents[source.id] = try RedactedPage.freshDocument(content, password: source.password)
+        }
+        guard let original = documents[source.id]?.page(at: page.index),
+              let image = RedactedPage.render(original, areas: page.redactedAreas, signatures: page.redactedSignatures)
+        else { throw AssemblyError.pageMissing(fileName: source.displayName, page: page.index + 1) }
+        let result = try RedactedPage(image)
+        cache?.store(result, for: key)
+        return result
+    }
+
     // MARK: Unterschriften
 
     /// Legt die Unterschriften einer Seite fest über den Inhalt der zuletzt hinzugefügten Seite.
     private static func sign(_ page: PageRef, position: Int, overlays: inout [SignatureArtwork: Int32],
                              composer: OpaquePointer, fileName: String) throws {
-        for signature in page.signatures {
+        // Unterschriften unter einer Schwärzung sind schon im Bild der Seite.
+        for signature in page.keptSignatures {
             guard let artwork = signature.artwork else { throw WriterError.signatureMissing(page: position + 1) }
             let overlay = try overlays[artwork] ?? addOverlay(artwork.pdfData, composer: composer, fileName: fileName)
             overlays[artwork] = overlay

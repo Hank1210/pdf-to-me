@@ -32,6 +32,7 @@ public struct SavePipeline {
         options: WriteOptions = WriteOptions()
     ) throws -> SaveResult {
         let started = Date()
+        let plan = try Redacting.applied(to: plan, contents: contents)
         let expected = try PlanAssembler.assemble(plan, contents: contents, drawsFilledFields: false)
         let temporary = try Self.temporaryURL(near: directory)
         do {
@@ -50,7 +51,8 @@ public struct SavePipeline {
                 Log.shared.error("save check failed", ["plan": .id(plan.id), "failure": .name(failure.logName)])
             }
             // Eine ungeschützte Kopie aus einer geschützten Quelle bleibt nicht liegen, auch nicht zur Diagnose.
-            if options.password == nil, ProtectionSuggestion(for: plan) != nil {
+            // Ebenso eine, in der die Schwärzung nicht sicher ist.
+            if plan.hasRedactions || (options.password == nil && ProtectionSuggestion(for: plan) != nil) {
                 try? FileManager.default.removeItem(at: temporary.deletingLastPathComponent())
                 throw SaveError.verificationFailed(failures, diagnosticFile: nil)
             }
@@ -132,7 +134,7 @@ public struct SavePipeline {
 /// Warum nicht gespeichert wurde. Das Original ist in jedem Fall unverändert.
 public enum SaveError: Error, Equatable, LocalizedError {
     /// Die Prüfung ist fehlgeschlagen. Die geschriebene Datei bleibt zur Diagnose an `diagnosticFile` liegen;
-    /// `nil`, wenn sie gelöscht wurde, weil sie ungeschützt Inhalte einer geschützten Quelle enthielt.
+    /// `nil`, wenn sie gelöscht wurde, weil sie ungeschützt Inhalte einer geschützten Quelle oder Geschwärztes enthielt.
     case verificationFailed([VerificationFailure], diagnosticFile: URL?)
     case cannotWrite(folder: String, reason: String)
     case noFreeName(baseName: String)

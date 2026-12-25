@@ -276,6 +276,28 @@ public struct DocumentPlan: Identifiable, Hashable, Sendable {
         return affected
     }
 
+    // MARK: Schwärzen
+
+    /// Markiert Schwärzungen, als ein einziger Undo-Schritt (z. B. alle Treffer einer Suche).
+    public mutating func addRedactions(_ items: [(redaction: Redaction, page: PageRef.ID)]) throws {
+        guard items.allSatisfy(\.redaction.isValid) else { throw DocumentPlanError.invalidRedaction }
+        let operations = items.map { PlanOperation.addRedaction(page: $0.page, redaction: $0.redaction) }
+        switch operations.count {
+        case 0: return
+        case 1: try perform(operations[0])
+        default: try perform(.group(operations))
+        }
+    }
+
+    /// Entfernt eine Schwärzung; der Inhalt darunter ist im Plan nie verloren gegangen.
+    public mutating func removeRedaction(_ id: Redaction.ID) throws {
+        for page in pages {
+            guard let index = page.redactions.firstIndex(where: { $0.id == id }) else { continue }
+            return try perform(.removeRedaction(page: page.id, redaction: page.redactions[index], index: index))
+        }
+        throw DocumentPlanError.invalidRedaction
+    }
+
     // MARK: Undo und Redo
 
     public var canUndo: Bool { !undoStack.isEmpty }
@@ -306,7 +328,7 @@ public struct DocumentPlan: Identifiable, Hashable, Sendable {
     // MARK: Extrahieren
 
     /// Ein neuer Plan mit den gewählten Seiten in ihrer Reihenfolge in diesem Plan, mit Drehung, vorgemerkter
-    /// Texterkennung, eigenen Anmerkungen und Unterschriften. Er enthält nur die
+    /// Texterkennung, eigenen Anmerkungen, Unterschriften und Schwärzungen. Er enthält nur die
     /// Quellen, die er braucht, neue Seitenkennungen und keinen Verlauf. Grundlage für Extrahieren und Teilen.
     public func extracting(_ ids: [PageRef.ID]) throws -> DocumentPlan {
         let positions = try sortedPositions(of: ids)
@@ -314,7 +336,7 @@ public struct DocumentPlan: Identifiable, Hashable, Sendable {
         let newPages = positions.map { pages[$0] }.map {
             PageRef(source: $0.source, index: $0.index, rotation: $0.rotation, recognizesText: $0.recognizesText,
                     annotations: $0.annotations, removedSourceAnnotations: $0.removedSourceAnnotations,
-                    signatures: $0.signatures)
+                    signatures: $0.signatures, redactions: $0.redactions)
         }
         let usedSources = Set(newPages.map(\.source))
         return try DocumentPlan(sources: sources.filter { usedSources.contains($0.id) }, pages: newPages)
@@ -371,7 +393,13 @@ public struct DocumentPlan: Identifiable, Hashable, Sendable {
         var pageIDs = Set<PageRef.ID>()
         var annotationIDs = Set<PageAnnotation.ID>()
         var signatureIDs = Set<PlacedSignature.ID>()
+        var redactionIDs = Set<Redaction.ID>()
         for page in pages {
+            for redaction in page.redactions {
+                guard redaction.isValid, redactionIDs.insert(redaction.id).inserted else {
+                    throw DocumentPlanError.invalidRedaction
+                }
+            }
             for signature in page.signatures {
                 guard signature.isValid, signatureIDs.insert(signature.id).inserted else {
                     throw DocumentPlanError.invalidSignature
@@ -445,6 +473,8 @@ public enum DocumentPlanError: Error, Equatable, LocalizedError {
     case duplicateAnnotation(PageAnnotation.ID)
     case unknownAnnotation(PageAnnotation.ID)
     case invalidSignature
+    /// Eine Schwärzung hat keine gültige Fläche oder gehört nicht zum Dokument.
+    case invalidRedaction
 
     public var errorDescription: String? {
         switch self {
@@ -481,6 +511,9 @@ public enum DocumentPlanError: Error, Equatable, LocalizedError {
         case .invalidSignature:
             loc("Die Unterschrift lässt sich nicht setzen oder gehört nicht zu diesem Dokument.",
                 "The signature cannot be placed or does not belong to this document.")
+        case .invalidRedaction:
+            loc("Die Schwärzung ist ungültig oder gehört nicht zu diesem Dokument.",
+                "The redaction is invalid or does not belong to this document.")
         }
     }
 }

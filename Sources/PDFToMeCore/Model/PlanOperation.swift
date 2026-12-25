@@ -37,6 +37,10 @@ public indirect enum PlanOperation: Codable, Hashable, Sendable {
     case placeSignature(page: PageRef.ID, signature: PlacedSignature)
     /// Eine Unterschrift entfernen; `index` ist ihre Stelle in `PageRef.signatures` vorher.
     case removeSignature(page: PageRef.ID, signature: PlacedSignature, index: Int)
+    /// Eine Schwärzung auf einer Seite markieren.
+    case addRedaction(page: PageRef.ID, redaction: Redaction)
+    /// Eine Schwärzung wieder entfernen; `index` ist ihre Stelle in `PageRef.redactions` vorher.
+    case removeRedaction(page: PageRef.ID, redaction: Redaction, index: Int)
 
     // MARK: Anwenden und Umkehren
 
@@ -117,6 +121,17 @@ public indirect enum PlanOperation: Codable, Hashable, Sendable {
                     throw DocumentPlanError.historyMismatch
                 }
                 ref.signatures.remove(at: index)
+            }
+
+        case let .addRedaction(page, redaction):
+            try Self.withPage(page, in: &pages) { $0.redactions.append(redaction) }
+
+        case let .removeRedaction(page, redaction, index):
+            try Self.withPage(page, in: &pages) { ref in
+                guard ref.redactions.indices.contains(index), ref.redactions[index] == redaction else {
+                    throw DocumentPlanError.historyMismatch
+                }
+                ref.redactions.remove(at: index)
             }
         }
     }
@@ -201,6 +216,18 @@ public indirect enum PlanOperation: Codable, Hashable, Sendable {
                 guard (0...ref.signatures.count).contains(index) else { throw DocumentPlanError.historyMismatch }
                 ref.signatures.insert(signature, at: index)
             }
+
+        case let .addRedaction(page, redaction):
+            try Self.withPage(page, in: &pages) { ref in
+                guard ref.redactions.last == redaction else { throw DocumentPlanError.historyMismatch }
+                ref.redactions.removeLast()
+            }
+
+        case let .removeRedaction(page, redaction, index):
+            try Self.withPage(page, in: &pages) { ref in
+                guard (0...ref.redactions.count).contains(index) else { throw DocumentPlanError.historyMismatch }
+                ref.redactions.insert(redaction, at: index)
+            }
         }
     }
 
@@ -244,7 +271,7 @@ public indirect enum PlanOperation: Codable, Hashable, Sendable {
         let (count, positions): (Int, [Int])
         switch self {
         case .insert, .rotate, .recognizeText, .stopRecognizingText, .addAnnotation, .removeAnnotation, .group,
-             .setFormValue, .placeSignature, .removeSignature:
+             .setFormValue, .placeSignature, .removeSignature, .addRedaction, .removeRedaction:
             return   // eine Gruppe prüft jede ihrer Operationen beim Anwenden
         case let .changeAnnotation(_, old, new):
             guard old.id == new.id else { throw DocumentPlanError.historyMismatch }

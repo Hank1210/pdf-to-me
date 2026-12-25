@@ -54,6 +54,19 @@ void qk_add_page_with_overlay(QKComposer *composer, int source, int page_index, 
 /// `matrix` (6 Werte: a b c d e f) bildet ihre Koordinaten auf die der ungedrehten Seite ab.
 void qk_place_overlay_on_last_page(QKComposer *composer, int overlay, const double *matrix);
 
+/// Schwärzen: Von der zuletzt hinzugefügten Seite bleiben nur Größe, Drehung und Anmerkungen. Inhalt, Ressourcen und alles
+/// andere (Metadaten, Miniatur, Struktur …) entfallen; zu sehen ist danach nur, was als Überlagerung dazukommt.
+void qk_clear_last_page(QKComposer *composer);
+
+/// Übernimmt keine Metadaten (Titel, Autor, Thema, Stichwörter) aus der ersten Quelle.
+void qk_omit_metadata(QKComposer *composer);
+
+/// Sucht in der Datei `path` nach Inhalt der mit `qk_clear_last_page` geleerten Seiten: Inhaltsströme, Bilder und
+/// Formular-XObjects, verglichen nach ihren dekodierten Daten. Was auch auf einer nicht geleerten Seite oder in einer
+/// Anmerkung steht, zählt nicht. Schreibt die Zahl der Funde nach `found`.
+QKStatus qk_find_cleared_content(QKComposer *composer, const char *path, const char *password, int *found, char *error,
+                                 size_t error_length);
+
 /// Fügt eine Anmerkung hinzu: `dictionary` ist ihr Wörterbuch in PDF-Schreibweise (ohne /AP und /P), `appearance`
 /// eine PDF, deren erste Seite (MediaBox = Größe von /Rect) das Erscheinungsbild ist. Beides wird kopiert und
 /// geprüft. Schreibt den Index der Anmerkung nach `index`.

@@ -199,11 +199,11 @@ public final class WorkingDocument {
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
-    /// Alle ausfüllbaren Stellen einer Seite, in der Reihenfolge der Datei.
+    /// Alle ausfüllbaren Stellen einer Seite, in der Reihenfolge der Datei. Geschwärzte gibt es in der neuen Datei nicht.
     public func formFields(on page: PageRef.ID) -> [(ref: FormFieldRef, field: FormField, widget: FormField.Widget)] {
         guard let page = plan.page(withID: page), let form = form(of: page.source) else { return [] }
         return form.fields.flatMap { field in
-            field.widgets.filter { $0.page == page.index }.map {
+            field.widgets.filter { $0.page == page.index && !page.isRedacted($0.rect) }.map {
                 (FormFieldRef(page: page.id, index: $0.index), field, $0)
             }
         }.sorted { $0.ref.index < $1.ref.index }

@@ -50,6 +50,7 @@ struct PageSpec {
                                                     // der Quellseite, die sie ersetzt (-1 = keine)
     std::vector<std::pair<int, std::array<double, 6>>> placements;   // Überlagerungen an einer festen Stelle
     std::vector<int> drop;          // Positionen in /Annots der Quellseite, die nicht übernommen werden
+    bool clear = false;             // Inhalt und alles Übrige entfernen (Schwärzen)
 };
 
 struct Overlay {
@@ -183,6 +184,7 @@ struct QKComposer {
     std::vector<std::unique_ptr<Overlay>> overlays;
     std::vector<std::unique_ptr<Annotation>> annotations;
     std::vector<PageSpec> pages;
+    bool omitMetadata = false;
     QKImageTarget imageTarget = nullptr;
     QKImageEncode imageEncode = nullptr;
     void *imageContext = nullptr;
@@ -219,6 +221,22 @@ void appendForm(QPDFObjectHandle page, QPDFObjectHandle form,
     page.replaceKey("/Contents", QPDFObjectHandle::newArray(contents));
 }
 
+/// Entfernt alles außer Größe, Drehung und Anmerkungen. Die Seite ist eine eigene Kopie; gemeinsam benutzte Objekte
+/// werden nur nicht mehr verwiesen und kommen dann nicht in die Datei.
+void clearPage(QPDFObjectHandle page) {
+    static const std::set<std::string> keep{"/Type", "/Parent", "/MediaBox", "/CropBox", "/Rotate", "/UserUnit", "/Annots"};
+    // Sichtbar ist höchstens die MediaBox; ein größerer Ausschnitt würde das neue Bild verschieben.
+    QPDFPageObjectHelper helper(page);
+    auto media = helper.getMediaBox(false).getArrayAsRectangle(), crop = helper.getCropBox(false).getArrayAsRectangle();
+    QPDFObjectHandle::Rectangle box(std::max(media.llx, crop.llx), std::max(media.lly, crop.lly),
+                                    std::min(media.urx, crop.urx), std::min(media.ury, crop.ury));
+    for (auto &key : page.getKeys()) {
+        if (!keep.count(key)) page.removeKey(key);
+    }
+    if (box.llx < box.urx && box.lly < box.ury) page.replaceKey("/CropBox", QPDFObjectHandle::newFromRectangle(box));
+    page.replaceKey("/Resources", QPDFObjectHandle::newDictionary());
+}
+
 /// Wie `qpdf --overlay`: in den sichtbaren Ausschnitt eingepasst; die eigene Drehung der Seite wird ausgeglichen
 /// (invert_transformations), damit die Überlagerung so steht, wie die Seite angezeigt wird.
 void placeOverlay(QPDFObjectHandle page, QPDFObjectHandle form) {
@@ -246,7 +264,9 @@ void placeAt(QPDFObjectHandle page, QPDFObjectHandle form, const std::array<doub
 class FieldTrees {
   public:
     /// Nach fixCopiedAnnotations für eine Seite aufrufen; /Annots der Kopie hat noch die Reihenfolge der Quelle.
-    void add(QPDFAcroFormDocumentHelper &forms, int source, QPDFObjectHandle page, QPDFObjectHandle original) {
+    /// `dropped`: Positionen in /Annots, die auf keiner Seite der neuen Datei stehen. Ihre Felder entfallen samt Wert.
+    void add(QPDFAcroFormDocumentHelper &forms, int source, QPDFObjectHandle page, QPDFObjectHandle original,
+             std::set<int> const &dropped) {
         auto copies = page.getKey("/Annots"), originals = original.getKey("/Annots");
         if (!copies.isArray() || !originals.isArray() || copies.getArrayNItems() != originals.getArrayNItems()) return;
         std::map<QPDFObjGen, std::pair<QPDFObjectHandle, QPDFObjectHandle>> tops;   // oberstes Feld → Quelle, Kopie
@@ -254,7 +274,10 @@ class FieldTrees {
         for (int i = 0; i < copies.getArrayNItems(); ++i) {
             auto copy = copies.getArrayItem(i), from = originals.getArrayItem(i);
             if (!copy.isDictionary() || !copy.getKey("/Subtype").isNameAndEquals("/Widget")) continue;
-            if (copy.isIndirect()) {
+            if (dropped.count(i)) {
+                // Ein Feld ohne Baum ist das Widget selbst; aus einem Baum entfernt es `prune`.
+                if (copy.isIndirect() && !topOf(copy).hasKey("/Kids")) forms.removeFormFields({topOf(copy).getObjGen()});
+            } else if (copy.isIndirect()) {
                 widgets.insert(copy.getObjGen());
                 placed.insert(copy.getObjGen());
             }
@@ -273,8 +296,12 @@ class FieldTrees {
 
     /// Entfernt aus den übernommenen Bäumen alles, was auf keiner Seite der neuen Datei steht. Sonst enthielte eine
     /// Datei mit einzelnen Seiten auch die Eingaben der weggelassenen.
-    void prune() {
-        for (auto &[id, tree] : first) pruneKids(tree, 0);
+    void prune(QPDFAcroFormDocumentHelper &forms) {
+        std::set<QPDFObjGen> empty;
+        for (auto &[id, tree] : first) {
+            if (!pruneKids(tree, 0)) empty.insert(tree.getObjGen());
+        }
+        if (!empty.empty()) forms.removeFormFields(empty);
     }
 
   private:
@@ -469,6 +496,85 @@ std::string onState(QPDFObjectHandle widget) {
         if (key != "/Off") return key;
     }
     return "";
+}
+
+// MARK: Suche nach geschwärztem Inhalt
+
+using StreamID = std::pair<size_t, unsigned long long>;   // Länge und FNV-1a der dekodierten Daten
+
+/// Ein kurzer Strom ohne Text und Inline-Bild, z. B. „Bild formatfüllend zeichnen“: verrät nichts und kann im neuen Bild
+/// der Seite genauso stehen.
+bool isTrivial(QPDFObjectHandle stream) {
+    if (stream.getDict().getKey("/Subtype").isNameAndEquals("/Image")) return false;
+    std::shared_ptr<Buffer> data;
+    try {
+        data = stream.getStreamData(qpdf_dl_generalized);
+    } catch (std::exception &) {
+        return false;
+    }
+    std::string text(reinterpret_cast<char const *>(data->getBuffer()), data->getSize());
+    return text.size() < 256 && text.find_first_of("(<") == std::string::npos && text.find("BI") == std::string::npos;
+}
+
+StreamID streamID(QPDFObjectHandle stream) {
+    std::shared_ptr<Buffer> data;
+    try {
+        data = stream.getStreamData(qpdf_dl_generalized);
+    } catch (std::exception &) {
+        data = stream.getRawStreamData();   // z. B. JPEG: qpdf schreibt es unverändert
+    }
+    unsigned long long hash = 14695981039346656037ULL;
+    for (size_t i = 0; i < data->getSize(); ++i) hash = (hash ^ data->getBuffer()[i]) * 1099511628211ULL;
+    return {data->getSize(), hash};
+}
+
+/// Merkt sich einen Strom und alles, was er zeichnet. Schriften und Farbprofile nicht: Gleiche Schriften und Profile kann
+/// auch die neue Textebene enthalten.
+void collectContent(QPDFObjectHandle object, std::set<QPDFObjGen> &seen, std::set<StreamID> &result);
+
+void collectResources(QPDFObjectHandle resources, std::set<QPDFObjGen> &seen, std::set<StreamID> &result) {
+    if (!resources.isDictionary()) return;
+    for (std::string category : {"/XObject", "/Pattern"}) {
+        auto entries = resources.getKey(category);
+        if (!entries.isDictionary()) continue;
+        for (auto &key : entries.getKeys()) collectContent(entries.getKey(key), seen, result);
+    }
+}
+
+void collectContent(QPDFObjectHandle object, std::set<QPDFObjGen> &seen, std::set<StreamID> &result) {
+    if (object.isArray()) {
+        for (auto &item : object.aitems()) collectContent(item, seen, result);
+        return;
+    }
+    if (!object.isStream() || !seen.insert(object.getObjGen()).second) return;
+    if (!isTrivial(object)) result.insert(streamID(object));
+    auto dict = object.getDict();
+    collectContent(dict.getKey("/SMask"), seen, result);
+    collectContent(dict.getKey("/Mask"), seen, result);
+    collectResources(dict.getKey("/Resources"), seen, result);
+}
+
+void collectPage(QPDFObjectHandle page, std::set<QPDFObjGen> &seen, std::set<StreamID> &result) {
+    collectContent(page.getKey("/Contents"), seen, result);
+    collectResources(page.getKey("/Resources"), seen, result);
+}
+
+/// Erscheinungsbilder der Anmerkungen einer Seite (/N, /R, /D, auch je Zustand).
+void collectAnnotations(QPDFObjectHandle page, std::set<QPDFObjGen> &seen, std::set<StreamID> &result) {
+    auto annotations = page.getKey("/Annots");
+    if (!annotations.isArray()) return;
+    for (auto &annotation : annotations.aitems()) {
+        auto appearance = annotation.isDictionary() ? annotation.getKey("/AP") : QPDFObjectHandle::newNull();
+        if (!appearance.isDictionary()) continue;
+        for (auto &key : appearance.getKeys()) {
+            auto state = appearance.getKey(key);
+            if (state.isDictionary()) {
+                for (auto &name : state.getKeys()) collectContent(state.getKey(name), seen, result);
+            } else {
+                collectContent(state, seen, result);
+            }
+        }
+    }
 }
 
 }  // namespace
@@ -666,6 +772,47 @@ void qk_add_page_with_overlay(QKComposer *composer, int source, int page_index, 
     composer->pages.push_back({source, page_index, rotation, overlay});
 }
 
+void qk_clear_last_page(QKComposer *composer) {
+    if (!composer->pages.empty()) composer->pages.back().clear = true;
+}
+
+void qk_omit_metadata(QKComposer *composer) { composer->omitMetadata = true; }
+
+QKStatus qk_find_cleared_content(QKComposer *composer, const char *path, const char *password, int *found, char *error,
+                                 size_t error_length) {
+    try {
+        *found = 0;
+        std::map<int, std::set<QPDFObjGen>> seen, seenAllowed;   // je Quelle
+        std::set<StreamID> cleared, present, allowed;
+        auto page = [&](PageSpec const &spec) {
+            if (spec.source < 0 || size_t(spec.source) >= composer->sources.size()) throw std::runtime_error("unknown source");
+            auto &pages = composer->sources[size_t(spec.source)]->pages;
+            if (spec.index < 0 || size_t(spec.index) >= pages.size()) throw std::runtime_error("unknown page");
+            return pages[size_t(spec.index)].getObjectHandle();
+        };
+        for (auto &spec : composer->pages) {
+            if (spec.clear) collectPage(page(spec), seen[spec.source], cleared);
+        }
+        QPDF pdf;
+        pdf.setSuppressWarnings(true);
+        pdf.processFile(path, password);
+        for (auto &object : pdf.getAllObjects()) {
+            if (!object.isStream()) continue;
+            auto id = streamID(object);
+            if (cleared.count(id)) present.insert(id);
+        }
+        if (present.empty()) return QK_OK;
+        for (auto &spec : composer->pages) {
+            if (!spec.clear) collectPage(page(spec), seenAllowed[spec.source], allowed);
+            collectAnnotations(page(spec), seenAllowed[spec.source], allowed);
+        }
+        *found = int(std::count_if(present.begin(), present.end(), [&](auto &id) { return !allowed.count(id); }));
+        return QK_OK;
+    } catch (std::exception &exception) {
+        return fail(exception, error, error_length);
+    }
+}
+
 void qk_place_overlay_on_last_page(QKComposer *composer, int overlay, const double *matrix) {
     if (composer->pages.empty()) return;
     std::array<double, 6> values;
@@ -746,7 +893,16 @@ QKStatus qk_write(QKComposer *composer, const char *path, const char *password, 
                 // Formularfelder ins Formularverzeichnis der neuen Datei übernehmen (bei Namensgleichheit benennt
                 // qpdf um).
                 outForms.fixCopiedAnnotations(copy, original, *source.forms);
-                fieldTrees.add(outForms, spec.source, copy, original);
+                // Steht dieselbe Seite noch einmal ohne die Schwärzung im Ergebnis, bleibt das Feld dort ausfüllbar.
+                std::set<int> dropped;
+                for (int index : spec.drop) {
+                    bool elsewhere = std::any_of(composer->pages.begin(), composer->pages.end(), [&](auto &other) {
+                        return other.source == spec.source && other.index == spec.index &&
+                               std::find(other.drop.begin(), other.drop.end(), index) == other.drop.end();
+                    });
+                    if (!elsewhere) dropped.insert(index);
+                }
+                fieldTrees.add(outForms, spec.source, copy, original, dropped);
                 if (source.forms->getNeedAppearances()) needAppearances = true;
             }
             // Erst überlagern, dann drehen: Die Überlagerung passt zur Seite, wie die Quelle sie anzeigt, und dreht
@@ -761,6 +917,7 @@ QKStatus qk_write(QKComposer *composer, const char *path, const char *password, 
                 }
                 return form->second;
             };
+            if (spec.clear) clearPage(copy);
             if (spec.overlay >= 0) placeOverlay(copy, overlayForm(spec.overlay));
             for (auto &placement : spec.placements) placeAt(copy, overlayForm(placement.first), placement.second);
             if (spec.rotation % 360 != 0) page.rotatePage(spec.rotation, true);
@@ -768,7 +925,7 @@ QKStatus qk_write(QKComposer *composer, const char *path, const char *password, 
             firstCopy.emplace(std::make_pair(spec.source, original.getObjGen()), copy);
             copied.emplace_back(copy, spec.source);
         }
-        fieldTrees.prune();
+        fieldTrees.prune(outForms);
         outForms.invalidateCache();
         if (needAppearances) outForms.setNeedAppearances(true);
 
@@ -894,7 +1051,7 @@ QKStatus qk_write(QKComposer *composer, const char *path, const char *password, 
 
         // 4. Metadaten der ersten Quelle, Ersteller „PDF to me“.
         auto info = out.makeIndirectObject(QPDFObjectHandle::newDictionary());
-        if (!composer->pages.empty()) {
+        if (!composer->pages.empty() && !composer->omitMetadata) {
             auto sourceInfo = sources[size_t(composer->pages.front().source)]->pdf->getTrailer().getKey("/Info");
             if (sourceInfo.isDictionary()) {
                 for (auto key : {"/Title", "/Author", "/Subject", "/Keywords"}) {

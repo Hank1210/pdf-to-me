@@ -51,11 +51,13 @@ public struct PageRef: Identifiable, Codable, Hashable, Sendable {
     public var removedSourceAnnotations: [Int]
     /// Sichtbare Unterschriften, die spätere oben. Beim Speichern werden sie Teil des Seiteninhalts.
     public var signatures: [PlacedSignature]
+    /// Schwärzungen, in der Reihenfolge des Anlegens.
+    public var redactions: [Redaction]
 
     public init(
         id: UUID = UUID(), source: SourceFile.ID, index: Int, rotation: Rotation = .none,
         recognizesText: Bool = false, annotations: [PageAnnotation] = [], removedSourceAnnotations: [Int] = [],
-        signatures: [PlacedSignature] = []
+        signatures: [PlacedSignature] = [], redactions: [Redaction] = []
     ) {
         self.id = id
         self.source = source
@@ -65,12 +67,14 @@ public struct PageRef: Identifiable, Codable, Hashable, Sendable {
         self.annotations = annotations
         self.removedSourceAnnotations = removedSourceAnnotations
         self.signatures = signatures
+        self.redactions = redactions
     }
 }
 
 extension PageRef {
     private enum CodingKeys: String, CodingKey {
-        case id, source, index, rotation, recognizesText, annotations, removedSourceAnnotations, signatures
+        case id, source, index, rotation, recognizesText, annotations, removedSourceAnnotations, signatures,
+             redactions
     }
 
     // Sitzungsdateien von Version 1.0 kennen `recognizesText` noch nicht, solche von 1.1 keine `annotations`.
@@ -85,7 +89,8 @@ extension PageRef {
             annotations: try container.decodeIfPresent([PageAnnotation].self, forKey: .annotations) ?? [],
             removedSourceAnnotations: try container.decodeIfPresent([Int].self, forKey: .removedSourceAnnotations)
                 ?? [],
-            signatures: try container.decodeIfPresent([PlacedSignature].self, forKey: .signatures) ?? [])
+            signatures: try container.decodeIfPresent([PlacedSignature].self, forKey: .signatures) ?? [],
+            redactions: try container.decodeIfPresent([Redaction].self, forKey: .redactions) ?? [])
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -101,6 +106,7 @@ extension PageRef {
             try container.encode(removedSourceAnnotations, forKey: .removedSourceAnnotations)
         }
         if !signatures.isEmpty { try container.encode(signatures, forKey: .signatures) }
+        if !redactions.isEmpty { try container.encode(redactions, forKey: .redactions) }
     }
 }
 

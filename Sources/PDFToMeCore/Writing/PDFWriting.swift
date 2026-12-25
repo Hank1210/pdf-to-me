@@ -17,7 +17,7 @@ public struct WriterCapabilities: OptionSet, Sendable {
 public struct WriteOptions: Sendable {
     /// Schützt die neue Datei mit diesem Passwort (Öffnen und Rechte). `nil`: ohne Passwort.
     public var password: String?
-    /// Ergebnisse der Texterkennung für Seiten mit `PageRef.recognizesText`. Fehlt für eine solche Seite das
+    /// Ergebnisse der Texterkennung für vorgemerkte und geschwärzte Seiten. Fehlt für eine solche Seite das
     /// Ergebnis, schreibt der Writer nicht (`WriterError.textNotRecognized`): Die Erkennung läuft vorher.
     public var textLayers: TextRecognitionCache?
     /// Verlustfrei verkleinern (Objekt-Streams, Neukomprimierung, unbenutzte Ressourcen entfernen). Inhalte, Links,
@@ -26,6 +26,8 @@ public struct WriteOptions: Sendable {
     /// Bilder auf höchstens 150 dpi verkleinern und als JPEG speichern (`ImageReduction`). Verlustbehaftet, deshalb
     /// nur auf ausdrücklichen Wunsch („Verkleinert speichern“).
     public var reduceImages: Bool
+    /// Ohne Textebenen schreiben (Drucken); sonst fehlt keine unbemerkt.
+    var omitsText = false
 
     public init(password: String? = nil, textLayers: TextRecognitionCache? = nil, compact: Bool = true,
                 reduceImages: Bool = false) {

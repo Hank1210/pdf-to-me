@@ -31,6 +31,16 @@ public enum VerificationFailure: Error, Equatable, Sendable {
     case formValuesMissing(page: Int, count: Int)
     /// Unterschriften sind auf der Seite nicht oder an anderer Stelle zu sehen.
     case signaturesMissing(page: Int, count: Int)
+    /// Eine geschwärzte Fläche ist nicht schwarz.
+    case redactionNotBlack(page: Int)
+    /// Auf einer geschwärzten Seite steht Text unter einer Fläche oder Text, der nicht auf dem Bild zu lesen ist.
+    case redactedTextPresent(page: Int)
+    /// Eine geschwärzte Seite besteht nicht nur aus ihrem Bild.
+    case redactedPageNotCleared(page: Int)
+    /// Die Datei enthält noch Inhalt geschwärzter Seiten.
+    case redactedContentPresent(count: Int)
+    /// Eine Datei mit Schwärzungen enthält Titel, Autor, Thema oder Stichwörter.
+    case metadataPresent
 
     /// Fester Name für das Protokoll, ohne Daten (Formularfeldnamen könnten Inhalt sein).
     var logName: StaticString {
@@ -51,6 +61,11 @@ public enum VerificationFailure: Error, Equatable, Sendable {
         case .repliesDetached: "repliesDetached"
         case .formValuesMissing: "formValuesMissing"
         case .signaturesMissing: "signaturesMissing"
+        case .redactionNotBlack: "redactionNotBlack"
+        case .redactedTextPresent: "redactedTextPresent"
+        case .redactedPageNotCleared: "redactedPageNotCleared"
+        case .redactedContentPresent: "redactedContentPresent"
+        case .metadataPresent: "metadataPresent"
         }
     }
 
@@ -102,6 +117,21 @@ public enum VerificationFailure: Error, Equatable, Sendable {
         case let .signaturesMissing(page, _):
             loc("Die Unterschrift auf Seite \(page) ist in der neuen Datei nicht richtig zu sehen.",
                 "The signature on page \(page) does not appear correctly in the new file.")
+        case let .redactionNotBlack(page):
+            loc("Eine Schwärzung auf Seite \(page) ist in der neuen Datei nicht vollständig schwarz.",
+                "A redaction on page \(page) is not completely black in the new file.")
+        case let .redactedTextPresent(page):
+            loc("Auf Seite \(page) ist in der neuen Datei noch Text unter einer Schwärzung enthalten.",
+                "Page \(page) of the new file still contains text under a redaction.")
+        case let .redactedPageNotCleared(page):
+            loc("Der alte Inhalt von Seite \(page) wurde nicht vollständig entfernt.",
+                "The old content of page \(page) was not removed completely.")
+        case .redactedContentPresent:
+            loc("Die neue Datei enthält noch Inhalt geschwärzter Seiten.",
+                "The new file still contains content of redacted pages.")
+        case .metadataPresent:
+            loc("Die neue Datei enthält noch Angaben wie Titel oder Autor.",
+                "The new file still contains details such as title or author.")
         }
     }
 }
@@ -144,6 +174,8 @@ public enum SaveVerifier {
         of url: URL, expected: AssembledDocument, plan: DocumentPlan, contents: SourceContents, password: String?,
         textLayers: TextRecognitionCache? = nil
     ) -> [VerificationFailure] {
+        // Schwärzungen anwenden, falls noch nicht geschehen: Was sie berühren, darf fehlen.
+        let plan = (try? Redacting.applied(to: plan, contents: contents)) ?? plan
         guard let written = PDFDocument(url: url) else { return [.cannotOpen] }
         if written.isLocked {
             guard let password, written.unlock(withPassword: password) else { return [.wrongPassword] }
@@ -169,7 +201,7 @@ public enum SaveVerifier {
         // Text: gegen eine frische, unabhängige Lesung der Original-Bytes, nicht gegen die Kopie aus der Vorschau.
         // Kopierte PDFKit-Seiten teilen Daten mit der angezeigten Quelle; ihre Textauslese ist kein sicherer Maßstab.
         let originals = freshSources(plan: plan, contents: contents)
-        for index in textSamplePositions(plan) where !plan.pages[index].recognizesText {
+        for index in textSamplePositions(plan) where !plan.pages[index].needsRecognition {
             let ref = plan.pages[index]
             guard let copy = written.page(at: index) else { continue }
             let expectedText: String?
@@ -184,7 +216,7 @@ public enum SaveVerifier {
         }
         // Erkannte Seiten: alle, nicht nur Stichproben. Jede erkannte Zeile muss im Text der Seite stehen; die
         // Reihenfolge kann PDFKit beim Auslesen anders wählen.
-        for (index, ref) in plan.pages.enumerated() where ref.recognizesText {
+        for (index, ref) in plan.pages.enumerated() where ref.needsRecognition {
             guard let source = plan.source(of: ref) else { continue }
             let recognized = textLayers?[TextRecognitionCache.Key(source: source, page: ref)]
             let text = normalized(written.page(at: index)?.string)
@@ -261,6 +293,8 @@ public enum SaveVerifier {
         if !missingFields.isEmpty {
             failures.append(.formFieldsNotFillable(missing: missingFields.sorted()))
         }
+        failures += RedactionCheck.failures(of: url, plan: plan, contents: contents, password: password,
+                                            textLayers: textLayers)
         return failures
     }
 
@@ -333,7 +367,7 @@ public enum SaveVerifier {
                 missing += 1
                 continue
             }
-            for widget in field.widgets where widget.page == page.index {
+            for widget in field.widgets where widget.page == page.index && !page.isRedacted(widget.rect) {
                 var expected = value
                 if case let .state(state) = value { expected = .state(widget.onState == state ? state : nil) }
                 let found = actual.contains { candidate in
@@ -359,8 +393,9 @@ public enum SaveVerifier {
            let provider = CGDataProvider(data: data as CFData) {
             background = CGPDFDocument(provider)?.page(at: 1)
         }
-        guard let written, let background else { return page.signatures.count }
-        return page.signatures.filter { signature in
+        // Unterschriften unter einer Schwärzung sind mit ihr schwarz.
+        guard let written, let background else { return page.keptSignatures.count }
+        return page.keptSignatures.filter { signature in
             guard let difference = SignatureRendering(signature)?.difference(written: written, original: background,
                                                                              signatures: page.signatures)
             else { return true }
@@ -371,10 +406,12 @@ public enum SaveVerifier {
     /// Leere Pflichtfelder auf den Seiten des Plans, nur in Formularen, in die etwas eingetragen wurde.
     static func emptyRequiredFields(_ plan: DocumentPlan, contents: SourceContents) -> Int {
         plan.sourcesInUse.filter { !$0.formValues.isEmpty }.reduce(0) { total, source in
-            let pages = Set(plan.pages.filter { $0.source == source.id }.map(\.index))
+            let pages = plan.pages.filter { $0.source == source.id }
             let fields = FormReader.info(source: source, content: contents[source.id])?.fields ?? []
             return total + fields.filter { field in
-                field.isRequired && field.widgets.contains { pages.contains($0.page) }
+                field.isRequired && field.widgets.contains { widget in
+                    pages.contains { $0.index == widget.page && !$0.isRedacted(widget.rect) }
+                }
                     && (source.formValues[field.name] ?? field.value).isEmpty
             }.count
         }

@@ -30,6 +30,8 @@ public enum TextRecognitionRun {
         public let pageNumber: Int
         let input: Input
         let pageIndex: Int
+        /// Die Seite des Plans, wenn sie geschwärzt ist: Erkannt wird dann das geschwärzte Bild.
+        let redacted: PageRef?
     }
 
     // MARK: Auswahl
@@ -61,9 +63,10 @@ public enum TextRecognitionRun {
     public static func pendingJobs(
         plan: DocumentPlan, contents: SourceContents, cache: TextRecognitionCache
     ) -> [Job] {
+        cache.discardOutdatedRedactions(plan)
         var seen = Set<TextRecognitionCache.Key>()
         return plan.pages.enumerated().compactMap { position, page -> Job? in
-            guard page.recognizesText, let source = plan.source(of: page) else { return nil }
+            guard page.needsRecognition, let source = plan.source(of: page) else { return nil }
             let key = TextRecognitionCache.Key(source: source, page: page)
             guard cache[key] == nil, seen.insert(key).inserted else { return nil }
             let input: Job.Input
@@ -72,7 +75,8 @@ public enum TextRecognitionRun {
             case let .image(image, orientation): input = .image(image, orientation: orientation)
             case nil: return nil
             }
-            return Job(key: key, pageNumber: position + 1, input: input, pageIndex: page.index)
+            return Job(key: key, pageNumber: position + 1, input: input, pageIndex: page.index,
+                       redacted: page.redactions.isEmpty ? nil : page)
         }
     }
 
@@ -94,6 +98,20 @@ public enum TextRecognitionRun {
             do {
                 let result: RecognizedPage
                 switch job.input {
+                case let input where job.redacted != nil:
+                    let sha = job.key.sha256
+                    if documents[sha] == nil {
+                        switch input {
+                        case let .pdf(data, password): documents[sha] = freshDocument(data, password: password)
+                        case let .image(image, orientation):
+                            documents[sha] = PDFDocument(data: try ImagePage.pdfData(image, orientation: orientation))
+                        }
+                    }
+                    guard let ref = job.redacted, let page = documents[sha]?.page(at: job.pageIndex),
+                          let image = RedactedPage.render(page, areas: ref.redactedAreas, signatures: ref.redactedSignatures)
+                    else { throw TextRecognitionError.pageFailed(page: job.pageNumber, reason: nil) }
+                    cache.store(try RedactedPage(image), for: job.key)
+                    result = try await recognizeRedacted(image, page: page, areas: ref.redactedAreas, timeout: timeout)
                 case let .pdf(data, password):
                     let sha = job.key.sha256
                     if documents[sha] == nil { documents[sha] = freshDocument(data, password: password) }
@@ -145,6 +163,75 @@ public enum TextRecognitionRun {
         try await runWithTimeout(seconds: timeout, timeoutError: TextRecognizerError.timedOut) {
             try TextRecognizer.recognize(image)
         }
+    }
+
+    /// Erkennt den Text eines geschwärzten Bildes. Vision fasst Text links und rechts einer Fläche oft zu einer Zeile
+    /// zusammen; deren Textebene läge dann auch unter der Fläche. Solche Zeilen werden dort geteilt und stückweise erkannt.
+    private static func recognizeRedacted(_ image: CGImage, page: PDFPage, areas: [CGRect],
+                                          timeout: TimeInterval) async throws -> RecognizedPage {
+        let bounds = page.bounds(for: .cropBox)
+        let size = page.rotation % 180 != 0 ? CGSize(width: bounds.height, height: bounds.width) : bounds.size
+        let toUnit = page.transform(for: .cropBox).concatenating(CGAffineTransform(scaleX: 1 / size.width, y: 1 / size.height))
+        let covered = areas.map { $0.applying(toUnit) }
+        var lines: [RecognizedLine] = []
+        for line in try await recognize(image, timeout: timeout).lines {
+            guard let pieces = visiblePieces(of: line.box, outside: covered) else {
+                lines.append(line)
+                continue
+            }
+            for piece in pieces {
+                guard let (crop, place) = crop(piece, of: image) else { continue }
+                lines += try await recognize(crop, timeout: timeout).lines.map { found in
+                    let box = CGRect(x: place.minX + found.box.minX * place.width,
+                                     y: place.minY + found.box.minY * place.height,
+                                     width: found.box.width * place.width, height: found.box.height * place.height)
+                    return RecognizedLine(text: found.text, box: box.intersection(piece))
+                }.filter { !$0.box.isNull }
+            }
+        }
+        return RecognizedPage(lines: TextRecognizer.sortedInReadingOrder(lines))
+    }
+
+    /// Die Stücke einer Zeile neben den Flächen; `nil`, wenn keine Fläche sie nennenswert überdeckt. Flächen, die nur den Rand
+    /// der Zeile streifen (die Zeile darüber oder darunter), zählen nicht.
+    static func visiblePieces(of box: CGRect, outside areas: [CGRect]) -> [CGRect]? {
+        let hits = areas.filter { area in
+            let common = area.intersection(box)
+            return !common.isNull && common.width > 0
+                && (common.height >= box.height * 0.25 || (area.minY < box.midY && area.maxY > box.midY))
+        }.sorted { $0.minX < $1.minX }
+        guard !hits.isEmpty else { return nil }
+        var pieces: [CGRect] = []
+        var x = box.minX
+        for hit in hits {
+            if hit.minX > x { pieces.append(CGRect(x: x, y: box.minY, width: hit.minX - x, height: box.height)) }
+            x = max(x, hit.maxX)
+        }
+        if x < box.maxX { pieces.append(CGRect(x: x, y: box.minY, width: box.maxX - x, height: box.height)) }
+        return pieces
+    }
+
+    /// Ein Stück des Bildes mit weißem Rand (den braucht Vision) und dessen Lage im ganzen Bild. `nil`, wenn es für ein
+    /// Zeichen zu schmal ist.
+    private static func crop(_ piece: CGRect, of image: CGImage) -> (CGImage, CGRect)? {
+        let (width, height) = (CGFloat(image.width), CGFloat(image.height))
+        let pixels = CGRect(x: piece.minX * width, y: (1 - piece.maxY) * height, width: piece.width * width,
+                            height: piece.height * height).integral.intersection(CGRect(x: 0, y: 0, width: width, height: height))
+        guard !pixels.isNull, pixels.height >= 4, pixels.width >= pixels.height * 0.2, let part = image.cropping(to: pixels)
+        else { return nil }
+        let margin = pixels.height.rounded(.up)
+        let size = CGSize(width: pixels.width + margin * 2, height: pixels.height + margin * 2)
+        guard let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return nil }
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(origin: .zero, size: size))
+        context.draw(part, in: CGRect(x: margin, y: margin, width: pixels.width, height: pixels.height))
+        guard let result = context.makeImage() else { return nil }
+        let place = CGRect(x: (pixels.minX - margin) / width, y: 1 - (pixels.maxY + margin) / height,
+                           width: size.width / width, height: size.height / height)
+        return (result, place)
     }
 
     /// Ein Bild wird zur A4-Seite (`ImagePage`); die Kästen werden vom Bild auf diese Seite umgerechnet.
