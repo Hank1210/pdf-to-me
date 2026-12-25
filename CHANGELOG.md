@@ -6,6 +6,11 @@ All notable user-facing changes to PDF to me are documented here. The format fol
 
 ## [Unreleased]
 
+### Changed
+
+- Search now also finds words that are hyphenated at the end of a line, broken across lines or letter-spaced, first and
+  last names below each other or written as "Last, First", and text in form fields.
+
 ### Fixed
 
 - The window no longer shrinks and gets stuck at a small height when a search has no results or a PDF has no table of

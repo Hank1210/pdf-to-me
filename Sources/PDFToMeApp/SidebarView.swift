@@ -264,7 +264,12 @@ private struct SearchResultsList: View {
                     .disabled(model.recognitionProgress != nil || model.isPlacingSignature)
                     .help(loc("Schwärzt den Suchbegriff im ganzen Dokument. Lässt sich widerrufen, bis Sie speichern.",
                               "Redacts the search term in the whole document. Can be undone until you save."))
-                    .padding(.bottom, 6)
+                Toggle(loc("Ganze Wörter", "Whole words"), isOn: $model.redactsWholeWords)
+                    .font(.caption)
+                    .controlSize(.small)
+                    .help(loc("Schwärzt auch den Rest des Wortes: bei „Anzahl“ die ganze „Anzahlung“. Auf Scans immer an.",
+                              "Also redacts the rest of the word: for “count”, all of “counting”. Always on for scans."))
+                    .padding(.vertical, 6)
                 // Ohne `Section`: In der Seitenleiste sind das aufklappbare Gruppen. Sie blieben nach einer neuen Suche teils
                 // zu (Treffer fehlten), und das Entfernen daraus löste eine Ausnahme aus, nach der nichts mehr reagierte.
                 List(selection: $model.selectedMatch) {

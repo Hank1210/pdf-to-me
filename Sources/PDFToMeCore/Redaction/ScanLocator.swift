@@ -19,10 +19,10 @@ public enum ScanLocator {
         let expected: Int
     }
 
-    /// Die Rechtecke der Treffer je Seite, in Seitenkoordinaten. Läuft im Hintergrund.
+    /// Je Seite die Treffer, jeder mit einem Rechteck je Zeile, in Seitenkoordinaten. Läuft im Hintergrund.
     static func locate(_ query: String, on jobs: [Job], progress: @Sendable (Int, Int) async -> Void) async throws
-        -> [PageRef.ID: [CGRect]] {
-        var result: [PageRef.ID: [CGRect]] = [:]
+        -> [PageRef.ID: [[CGRect]]] {
+        var result: [PageRef.ID: [[CGRect]]] = [:]
         var documents: [String: PDFDocument] = [:]
         for (number, job) in jobs.enumerated() {
             try Task.checkCancellation()
@@ -39,7 +39,7 @@ public enum ScanLocator {
                 let size = page.rotation % 180 != 0 ? CGSize(width: bounds.height, height: bounds.width) : bounds.size
                 let toPage = CGAffineTransform(scaleX: size.width, y: size.height)
                     .concatenating(page.transform(for: .cropBox).inverted())
-                result[job.page] = boxes.map { $0.applying(toPage).standardized }
+                result[job.page] = boxes.map { $0.map { $0.applying(toPage).standardized } }
             }
             await progress(number + 1, jobs.count)
         }
@@ -48,26 +48,38 @@ public enum ScanLocator {
 
     /// Kästen der Treffer (0…1, Ursprung unten links) mit etwas Rand. Vision kennt nur die Lage ganzer Wörter; ein Treffer im
     /// Wort überdeckt es ganz.
-    private static func boxes(of query: String, in image: CGImage) throws -> [CGRect] {
+    private static func boxes(of query: String, in image: CGImage) throws -> [[CGRect]] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = TextRecognizer.languages
         request.usesLanguageCorrection = true
         try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-        var result: [CGRect] = []
+        // Alle Zeilen als ein Text, damit auch Getrenntes und Untereinanderstehendes gefunden wird.
+        var text = ""
+        var lines: [(range: NSRange, candidate: VNRecognizedText, box: CGRect)] = []
         for observation in request.results ?? [] {
             guard let candidate = observation.topCandidates(1).first else { continue }
-            let text = candidate.string
-            var start = text.startIndex
-            while let range = text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive],
-                                         range: start..<text.endIndex) {
-                let box = (try? candidate.boundingBox(for: range))?.boundingBox ?? observation.boundingBox
-                // Rand in Bildpunkten gleich groß, nicht in Anteilen von Breite und Höhe.
-                let margin = box.height * CGFloat(image.height) * 0.25
-                result.append(box.insetBy(dx: -margin / CGFloat(image.width), dy: -box.height * 0.1))
-                start = range.upperBound
+            let range = NSRange(location: text.utf16.count, length: candidate.string.utf16.count)
+            lines.append((range, candidate, observation.boundingBox))
+            text += candidate.string + "\n"
+        }
+        func boxes(_ range: NSRange) -> [CGRect] {
+            lines.compactMap { line in
+                guard let part = line.range.intersection(range), part.length > 0 else { return nil }
+                let local = NSRange(location: part.location - line.range.location, length: part.length)
+                guard let range = Range(local, in: line.candidate.string) else { return line.box }
+                return (try? line.candidate.boundingBox(for: range))?.boundingBox ?? line.box
             }
         }
-        return result
+        let width = CGFloat(image.width), height = CGFloat(image.height)
+        let matches = TextMatcher(query).matches(in: text, wholeWords: true) { range in
+            boxes(range).first?.applying(CGAffineTransform(scaleX: width, y: height))
+        }
+        return matches.map { parts in
+            parts.flatMap(boxes).map { box in
+                // Rand in Bildpunkten gleich groß, nicht in Anteilen von Breite und Höhe.
+                box.insetBy(dx: -box.height * height * 0.25 / width, dy: -box.height * 0.1)
+            }
+        }
     }
 }

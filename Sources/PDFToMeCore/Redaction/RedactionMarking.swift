@@ -1,4 +1,5 @@
 import CoreGraphics
+import DocKit
 import Foundation
 import PDFKit
 
@@ -20,13 +21,13 @@ public struct RedactAllDraft {
     let items: [(redaction: Redaction, page: PageRef.ID)]
     let scans: [ScanLocator.Job]
     /// Lage laut Textebene, falls das Bild nicht alle Treffer zeigt.
-    let fallback: [PageRef.ID: [CGRect]]
+    let fallback: [PageRef.ID: [[CGRect]]]
     let pagesWithoutText: [PageRef.ID]
 
     public var scanCount: Int { scans.count }
 
     /// Sucht die Treffer auf gescannten Seiten im Bild; dauert je Seite etwa so lange wie die Texterkennung.
-    public func locate(progress: @Sendable (Int, Int) async -> Void = { _, _ in }) async throws -> [PageRef.ID: [CGRect]] {
+    public func locate(progress: @Sendable (Int, Int) async -> Void = { _, _ in }) async throws -> [PageRef.ID: [[CGRect]]] {
         try await ScanLocator.locate(query, on: scans, progress: progress)
     }
 }
@@ -50,47 +51,50 @@ extension WorkingDocument {
     }
 
     /// Bereitet „Alle Treffer schwärzen“ für das ganze Dokument vor, auch für Treffer über `DocumentSearch.maximumMatches`
-    /// hinaus. Ändert noch nichts.
-    public func redactAllDraft(matching query: String) -> RedactAllDraft {
+    /// hinaus, und für Formularfelder, die den Begriff enthalten. `wholeWords`: auch den Rest des Wortes. Ändert noch nichts.
+    public func redactAllDraft(matching query: String, wholeWords: Bool = true) -> RedactAllDraft {
         let document = preview.document
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let withoutText = preview.pageIDs.enumerated().filter { index, _ in
             (document.page(at: index)?.string ?? "").allSatisfy(\.isWhitespace)
         }.map(\.element)
         var items: [(redaction: Redaction, page: PageRef.ID)] = []
-        var jobs: [PageRef.ID: ScanLocator.Job] = [:], fallback: [PageRef.ID: [CGRect]] = [:]
-        for selection in DocumentSearch.selections(query, in: document) {
+        var jobs: [PageRef.ID: ScanLocator.Job] = [:], fallback: [PageRef.ID: [[CGRect]]] = [:]
+        for selection in DocumentSearch.selections(query, in: document, wholeWords: wholeWords) {
             for (page, rects) in Self.places(of: selection) {
                 guard let id = preview.pageID(of: page), let ref = plan.page(withID: id) else { continue }
                 if page.showsScan, let source = plan.source(of: ref), case let .pdf(_, data)? = contents[ref.source] {
                     jobs[id] = ScanLocator.Job(page: id, key: source.sha256, index: ref.index, data: data,
                                                password: source.password, expected: (jobs[id]?.expected ?? 0) + 1)
-                    fallback[id, default: []] += rects.map { $0.insetBy(dx: -$0.height, dy: -$0.height * 0.2) }
+                    fallback[id, default: []].append(rects.map { $0.insetBy(dx: -$0.height, dy: -$0.height * 0.2) })
                 } else if !isRedacted(rects, on: ref) {
                     items.append((Self.redaction(rects, on: page), id))
                 }
             }
+        }
+        for id in preview.pageIDs {
+            items += fields(containing: query, on: id).map { (Redaction(areas: [PageRect($0.rect)]), id) }
         }
         return RedactAllDraft(query: query, items: items, scans: preview.pageIDs.compactMap { jobs[$0] },
                               fallback: fallback, pagesWithoutText: withoutText)
     }
 
     /// Schwärzt alle Treffer, als ein Undo-Schritt. `located` ist das Ergebnis von `RedactAllDraft.locate`.
-    public func redactAll(_ draft: RedactAllDraft, located: [PageRef.ID: [CGRect]]) throws -> RedactAllResult {
+    public func redactAll(_ draft: RedactAllDraft, located: [PageRef.ID: [[CGRect]]]) throws -> RedactAllResult {
         var result = RedactAllResult()
         // Während der Suche im Bild können Seiten gelöscht worden sein.
         var items = draft.items.filter { plan.page(withID: $0.page) != nil }
         for job in draft.scans {
             guard let ref = plan.page(withID: job.page), let position = plan.position(of: job.page) else { continue }
-            var rects = located[job.page] ?? []
+            var matches = located[job.page] ?? []
             result.scannedPages.append(position + 1)
-            if rects.count < job.expected {
+            if matches.count < job.expected {
                 result.uncertainPages.append(position + 1)
-                rects += draft.fallback[job.page] ?? []
+                matches += draft.fallback[job.page] ?? []
             }
-            let added = rects.filter { !isRedacted([$0], on: ref) }.map { Redaction(areas: [PageRect($0)]) }
+            let added = matches.filter { !isRedacted($0, on: ref) }.map { Redaction(areas: $0.map { PageRect($0) }) }
             items += added.map { ($0, job.page) }
-            if added.count == rects.count, result.uncertainPages.last != position + 1 {
+            if added.count == matches.count, result.uncertainPages.last != position + 1 {
                 locatedOnScans.append((RedactionReview.folded(draft.query), job.page, Set(added.map(\.id))))
             }
         }
@@ -118,7 +122,39 @@ extension WorkingDocument {
             guard !scans.isEmpty else { return !isRedacted(selection) }
             return !selection.pages.allSatisfy { page in preview.pageID(of: page).map(done.contains) ?? false }
         }
-        return DocumentSearch.results(open, in: document)
+        var results = DocumentSearch.results(open, in: document)
+        guard !term.isEmpty else { return results }
+        // Formularfelder nach dem Text derselben Seite; `findString` und `PDFPage.string` kennen ihren Inhalt nicht.
+        var number = open.count
+        for (index, id) in preview.pageIDs.enumerated() {
+            let matches = fields(containing: query, on: id).map { field in
+                defer { number += 1 }
+                return SearchMatch(id: number, pageIndex: index, selection: PDFSelection(document: document), fieldArea: field.rect,
+                                   snippet: loc("Feld: \(field.text)", "Field: \(field.text)"))
+            }
+            guard !matches.isEmpty else { continue }
+            let text = results.first { $0.pageIndex == index }?.matches ?? []
+            results.removeAll { $0.pageIndex == index }
+            results.append(PageMatches(pageIndex: index, matches: text + matches))
+        }
+        return results.sorted { $0.pageIndex < $1.pageIndex }
+    }
+
+    /// Noch nicht geschwärzte Formularfelder einer Seite, deren Inhalt den Begriff enthält.
+    private func fields(containing query: String, on page: PageRef.ID) -> [(rect: CGRect, text: String)] {
+        let matcher = TextMatcher(query)
+        return formFields(on: page).compactMap { entry in
+            guard let text = value(of: entry.ref)?.searchableText, matcher.isFound(in: text) else { return nil }
+            return (entry.widget.rect, text)
+        }
+    }
+
+    /// Ob der Begriff vorkommt, aber nur noch unter Schwärzungen.
+    public func hasOnlyRedactedMatches(_ query: String) -> Bool {
+        guard plan.hasRedactions, search(query).isEmpty else { return false }
+        return !DocumentSearch.selections(query, in: preview.document).isEmpty
+            || redactedQueries.contains { entry in entry.query == query.trimmingCharacters(in: .whitespacesAndNewlines)
+                && plan.pages.contains { page in !entry.redactions.isDisjoint(with: page.redactions.map(\.id)) } }
     }
 
     /// Ob eine Stelle schon ganz geschwärzt ist.
@@ -157,6 +193,13 @@ extension WorkingDocument {
 }
 
 extension PDFPage {
+    /// Mitte eines Zeichens, gezählt wie in `string`. `characterBounds(at:)` taugt dafür nicht: Es überspringt
+    /// Zeilenumbrüche und liefert ab der zweiten Zeile die Lage eines späteren Zeichens.
+    func center(of range: NSRange) -> CGPoint? {
+        guard let bounds = selection(for: range)?.bounds(for: self), bounds.width > 0, bounds.height > 0 else { return nil }
+        return CGPoint(x: bounds.midX, y: bounds.midY)
+    }
+
     /// Ob die Seite ein großes Bild enthält, wie ein Scan; ihr Text ist dann vermutlich eine Textebene darüber.
     var showsScan: Bool {
         guard let dictionary = pageRef?.dictionary else { return false }

@@ -673,11 +673,11 @@ extension DocumentWindowController {
         guard recognitionTask == nil, signaturePlacer.finished(), let pdfDocument, !model.searchQuery.isEmpty else { return }
         let pages = model.searchResults.compactMap { model.page(at: $0.pageIndex) }
         guard confirmSigned(pages) else { return }
-        let draft = model.working.redactAllDraft(matching: model.searchQuery)
+        let draft = model.working.redactAllDraft(matching: model.searchQuery, wholeWords: model.redactsWholeWords)
         guard draft.scanCount > 0 else { return finishRedactAll(draft, located: [:]) }
         model.recognitionProgress = (0, draft.scanCount)
         recognitionTask = Task { [weak self] in
-            let result: Result<[PageRef.ID: [CGRect]], Error>
+            let result: Result<[PageRef.ID: [[CGRect]]], Error>
             do {
                 result = .success(try await draft.locate { done, total in
                     await MainActor.run { self?.model.recognitionProgress = (done, total) }
@@ -696,7 +696,7 @@ extension DocumentWindowController {
         }
     }
 
-    private func finishRedactAll(_ draft: RedactAllDraft, located: [PageRef.ID: [CGRect]]) {
+    private func finishRedactAll(_ draft: RedactAllDraft, located: [PageRef.ID: [[CGRect]]]) {
         var result: RedactAllResult?
         pdfDocument?.perform(loc("Alle Treffer schwärzen", "Redact All Matches")) {
             result = try $0.redactAll(draft, located: located)
@@ -723,8 +723,8 @@ extension DocumentWindowController {
             let pages = SaveFlow.list(result.pagesWithoutText)
             details.append(loc("Nicht durchsucht, weil ohne Text: \(pages).", "Not searched because they have no text: \(pages)."))
         }
-        details.append(loc("Andere Schreibweisen und getrennte Wörter findet die Suche nicht.",
-                           "The search does not find other spellings or hyphenated words."))
+        details.append(loc("Andere Schreibweisen (etwa „Mueller“ statt „Müller“) und Text in Bildern findet die Suche nicht.",
+                           "The search does not find other spellings (such as “Mueller” for “Müller”) or text in images."))
         alert.informativeText = details.joined(separator: "\n\n")
         alert.beginSheetModal(for: window)
     }

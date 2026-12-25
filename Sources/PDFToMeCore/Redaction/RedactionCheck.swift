@@ -104,12 +104,10 @@ enum RedactionCheck {
     /// Ob ein Zeichen mit seiner Mitte in einer Fläche liegt.
     static func hasText(under areas: [CGRect], on page: PDFPage) -> Bool {
         let text = (page.string ?? "") as NSString
-        for index in 0..<min(page.numberOfCharacters, text.length) {
+        for index in 0..<text.length {
             guard let scalar = Unicode.Scalar(text.character(at: index)),
                   !CharacterSet.whitespacesAndNewlines.contains(scalar) else { continue }
-            let bounds = page.characterBounds(at: index)
-            guard bounds.width > 0, bounds.height > 0 else { continue }
-            let center = CGPoint(x: bounds.midX, y: bounds.midY)
+            guard let center = page.center(of: NSRange(location: index, length: 1)) else { continue }
             if areas.contains(where: { $0.contains(center) }) { return true }
         }
         return false

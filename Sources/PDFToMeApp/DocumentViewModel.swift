@@ -112,6 +112,8 @@ final class DocumentViewModel {
     var selectedMatch: Int?
     /// Der Suchbegriff kommt vor, aber nur noch unter Schwärzungen.
     private(set) var allMatchesRedacted = false
+    /// „Alle Treffer schwärzen“ nimmt das ganze Wort, nicht nur den gefundenen Teil.
+    var redactsWholeWords = true
 
     init(working: WorkingDocument) {
         self.working = working
@@ -212,10 +214,9 @@ final class DocumentViewModel {
     func search(_ query: String) {
         searchQuery = query
         searchResults = working.search(query)
-        allMatchesRedacted = searchResults.isEmpty && working.plan.hasRedactions
-            && !DocumentSearch.search(query, in: document).isEmpty
+        allMatchesRedacted = searchResults.isEmpty && working.hasOnlyRedactedMatches(query)
         selectedMatch = nil
-        pdfView?.highlightedSelections = searchResults.flatMap { $0.matches.map(\.selection) }.map {
+        pdfView?.highlightedSelections = searchResults.flatMap { $0.matches.filter { $0.fieldArea == nil }.map(\.selection) }.map {
             $0.color = .findHighlightColor
             return $0
         }
@@ -228,6 +229,12 @@ final class DocumentViewModel {
 
     func show(matchID: Int) {
         guard let match = searchResults.lazy.flatMap(\.matches).first(where: { $0.id == matchID }) else { return }
+        if let area = match.fieldArea {
+            guard let page = page(at: match.pageIndex) else { return }
+            pdfView?.clearSelection()
+            pdfView?.go(to: area, on: page)
+            return
+        }
         pdfView?.setCurrentSelection(match.selection, animate: false)
         pdfView?.go(to: match.selection)
     }

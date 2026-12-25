@@ -6,6 +6,8 @@ public struct SearchMatch: Identifiable {
     public let id: Int
     public let pageIndex: Int
     public let selection: PDFSelection
+    /// Bei einem Treffer in einem Formularfeld dessen Fläche; `selection` ist dann leer.
+    public var fieldArea: CGRect?
     /// Der Treffer mit etwas Text davor und danach, auf eine Zeile gebracht.
     public let snippet: String
 }
@@ -17,7 +19,7 @@ public struct PageMatches: Identifiable {
     public let matches: [SearchMatch]
 }
 
-/// Suche über das ganze Dokument; die Treffer werden nach Seiten aufgelistet (README).
+/// Suche über das ganze Dokument; die Treffer werden nach Seiten aufgelistet (README). Was als Treffer zählt: `TextMatcher`.
 public enum DocumentSearch {
     /// Mehr Treffer werden nicht aufgelistet, damit die Liste bedienbar bleibt.
     public static let maximumMatches = 1000
@@ -40,10 +42,8 @@ public enum DocumentSearch {
     }
 
     /// Alle Treffer ohne Obergrenze.
-    static func selections(_ query: String, in document: PDFDocument) -> [PDFSelection] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-        return document.findString(trimmed, withOptions: [.caseInsensitive, .diacriticInsensitive])
+    static func selections(_ query: String, in document: PDFDocument, wholeWords: Bool = false) -> [PDFSelection] {
+        TextMatcher(query).selections(in: document, wholeWords: wholeWords)
     }
 
     /// Anzahl aller Treffer, auch über `maximumMatches` hinaus nicht mehr als gefunden.

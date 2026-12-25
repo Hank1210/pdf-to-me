@@ -87,7 +87,9 @@ public struct RedactionReview: Equatable {
                 texts.append((.text(page: number), recognized.lines.map(\.text).joined(separator: " ")))
             }
             // Die Vorschau enthält nur, was auch gespeichert wird; Berührtes fehlt dort schon.
-            for annotation in page.annotations {
+            // Eigene Anmerkungen und Feldwerte folgen unten aus dem Plan: PDFKit trägt in neue Anmerkungen von sich aus den
+            // Namen des macOS-Benutzers ein, der nie gespeichert wird.
+            for annotation in page.annotations where !Self.isDrawnByApp(annotation) {
                 if let url = (annotation.action as? PDFActionURL)?.url ?? annotation.url {
                     texts.append((.link(page: number), url.absoluteString.removingPercentEncoding ?? url.absoluteString))
                 }
@@ -113,14 +115,21 @@ public struct RedactionReview: Equatable {
         texts.append((.fileName, document.stem))
 
         var seen = Set<Finding>()
-        let folded = texts.map { ($0.0, Self.folded($0.1)) }
+        let folded = texts.map { (place: $0.0, text: $0.1, folded: Self.folded($0.1)) }
         for term in terms {
             let needle = Self.folded(term)
-            for (place, text) in folded where Self.contains(text, needle) {
-                let finding = Finding(term: term, place: place)
+            // Längere Begriffe auch getrennt, umbrochen oder als „Nachname, Vorname“.
+            let matcher = needle.count >= 5 ? TextMatcher(term) : nil
+            for entry in folded where Self.contains(entry.folded, needle) || matcher?.isFound(in: entry.text) == true {
+                let finding = Finding(term: term, place: entry.place)
                 if seen.insert(finding).inserted { findings.append(finding) }
             }
         }
+    }
+
+    private static func isDrawnByApp(_ annotation: PDFAnnotation) -> Bool {
+        annotation is PreviewRedaction || annotation is PreviewAnnotation || annotation is PreviewSignature
+            || annotation is FilledField || annotation is FieldHighlight || annotation is SelectionFrame
     }
 
     // MARK: Text und Begriffe
@@ -133,8 +142,7 @@ public struct RedactionReview: Equatable {
         while index < string.length {
             let range = string.rangeOfComposedCharacterSequence(at: index)
             let text = string.substring(with: range)
-            let bounds = page.characterBounds(at: index)
-            result.append((text, text.allSatisfy(\.isWhitespace) ? nil : CGPoint(x: bounds.midX, y: bounds.midY)))
+            result.append((text, text.allSatisfy(\.isWhitespace) ? nil : page.center(of: range)))
             index = range.location + range.length
         }
         return result
@@ -187,7 +195,7 @@ public struct RedactionReview: Equatable {
     }
 }
 
-private extension FormValue {
+extension FormValue {
     /// Der sichtbare Inhalt; Kästchen haben keinen.
     var searchableText: String {
         switch self {

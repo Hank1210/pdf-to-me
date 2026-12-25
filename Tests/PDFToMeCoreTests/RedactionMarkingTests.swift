@@ -72,6 +72,65 @@ final class RedactionMarkingTests: XCTestCase {
         XCTAssertEqual(empty.added, 0)
     }
 
+    /// Untereinander, neben einer zweiten Spalte, umgekehrt, ohne Leerzeichen: nichts vom Namen bleibt stehen.
+    func testNameBlocks() async throws {
+        let document = try open(textPDF("Block", [["Frau Erika Muster hat", "Erika", "Muster", "Muster, Erika", "ErikaMuster", "Erikaweg"]]))
+        XCTAssertEqual(DocumentSearch.count(document.search("Erika Muster")), 4)
+        let result = try await redactAll("Erika Muster", in: document)
+        XCTAssertEqual(result.added, 4)
+        let areas = document.plan.pages[0].redactedAreas
+        let page = try XCTUnwrap(document.preview.document.page(at: 0)), text = try XCTUnwrap(page.string) as NSString
+        let start = text.range(of: "\n").upperBound, end = text.range(of: "Erikaweg").location
+        for index in start..<end where !text.substring(with: NSRange(location: index, length: 1)).allSatisfy(\.isWhitespace) {
+            let center = try XCTUnwrap(page.center(of: NSRange(location: index, length: 1)))
+            XCTAssertTrue(areas.contains { $0.contains(center) }, "Zeichen \(index)")
+        }
+        let other = try XCTUnwrap(page.center(of: text.range(of: "Erikaweg")))
+        XCTAssertFalse(areas.contains { $0.contains(other) })
+        XCTAssertTrue(document.search("Erika Muster").isEmpty)
+        XCTAssertTrue(document.hasOnlyRedactedMatches("Erika Muster"))
+        XCTAssertFalse(document.hasOnlyRedactedMatches("Unbekannt"))
+    }
+
+    func testWholeWordsAreOptional() async throws {
+        let document = try open(textPDF("Word", [["Die Anzahlung und die An-", "zahl der Gesamtan-", "zahlen"]]))
+        let part = document.redactAllDraft(matching: "Anzahl", wholeWords: false)
+        let whole = document.redactAllDraft(matching: "Anzahl")
+        XCTAssertEqual([part.items.count, whole.items.count], [3, 3])
+        func width(_ draft: RedactAllDraft, _ index: Int) -> CGFloat { draft.items[index].redaction.areas.map(\.cgRect.width).reduce(0, +) }
+        XCTAssertGreaterThan(width(whole, 0), width(part, 0) + 15)
+        XCTAssertEqual(width(whole, 1), width(part, 1), accuracy: 0.5)
+        XCTAssertEqual(whole.items[1].redaction.areas.count, 2, "Ein Rechteck je Zeile")
+        XCTAssertGreaterThan(width(whole, 2), width(part, 2) + 40)
+    }
+
+    func testFormFieldsAreFoundAndRedacted() async throws {
+        let document = try open(corpus.formPDF())
+        let id = document.plan.pages[0].id
+        let name = try XCTUnwrap(document.formFields(on: id).first { $0.field.name == "name" })
+        try document.fill(name.ref, with: .text("Muster, Erika"))
+        let match = try XCTUnwrap(document.search("Erika Muster").first?.matches.first)
+        XCTAssertEqual(match.fieldArea, name.widget.rect)
+        let result = try await redactAll("Erika Muster", in: document)
+        XCTAssertEqual(result.added, 1)
+        XCTAssertFalse(document.formFields(on: id).contains { $0.field.name == "name" })
+        XCTAssertTrue(document.hasOnlyRedactedMatches("Erika Muster"))
+    }
+
+    func testNameBlocksOnScans() async throws {
+        try requireTextRecognition()
+        let scan = try open(corpus.scannedTextPDF(named: "Block", pages: [["Rechnung an", "Erika", "Muster", "Zweite Zeile"]]))
+        try scan.markForTextRecognition([scan.plan.pages[0].id])
+        try await TextRecognitionRun.run(scan.pendingRecognition, cache: scan.recognitionCache)
+        let url = try SavePipeline(writer: QPDFKitWriter()).save(
+            scan.plan, contents: scan.contents, in: corpus.directory, baseName: "BlockText",
+            options: WriteOptions(textLayers: scan.recognitionCache)).url
+        let document = try open(url)
+        let result = try await redactAll("Erika Muster", in: document)
+        XCTAssertEqual(result, RedactAllResult(added: 1, scannedPages: [1]))
+        XCTAssertEqual(document.plan.pages[0].redactions.first?.areas.count, 2)
+    }
+
     func testMoreMatchesThanTheListShows() async throws {
         let line = Array(repeating: "x7", count: 16).joined(separator: " ")
         let document = try open(textPDF("Many", Array(repeating: Array(repeating: line, count: 16), count: 4)))
@@ -154,6 +213,32 @@ final class RedactionMarkingTests: XCTestCase {
         try await redactAll("Mustermann", in: document)
         let rest = RedactionReview(document, pages: ids).findings
         XCTAssertEqual(rest.map(\.place), [.annotation(page: 3), .fileName], "\(rest)")
+    }
+
+    /// Positionen in späteren Zeilen: PDFKit zählt Umbrüche bei `characterBounds` nicht mit.
+    func testReviewReadsTextUnderAreaOnLaterLines() throws {
+        let document = try open(textPDF("Lines", [["Eins", "Zwei", "Drei", "Mustermann hier", "Ende"], ["Mustermann"]]))
+        let page = try XCTUnwrap(document.preview.document.page(at: 0))
+        let area = try find("Mustermann", in: document).bounds(for: page)
+        XCTAssertTrue(RedactionCheck.hasText(under: [area], on: page))
+        let last = try find("Ende", in: document).bounds(for: page)
+        XCTAssertTrue(RedactionCheck.hasText(under: [last], on: page))
+        try document.redact(area, on: document.plan.pages[0].id)
+        XCTAssertEqual(RedactionReview(document, pages: document.plan.pages.map(\.id)).findings,
+                       [.init(term: "Mustermann", place: .text(page: 2))])
+    }
+
+    /// PDFKit trägt den Benutzernamen in die Anzeige ein; das ist keine Fundstelle.
+    func testReviewIgnoresUserNameInPreview() async throws {
+        let user = NSFullUserName()
+        try XCTSkipIf(user.count < 5 || !user.allSatisfy { $0.isASCII && ($0.isLetter || $0 == " ") })
+        let document = try open(textPDF("User", [["Von \(user) gesendet", "Rest"]]))
+        let id = document.plan.pages[0].id
+        try document.change { try $0.addAnnotation(PageAnnotation(kind: .note(at: PagePoint(x: 100, y: 100), text: "Hallo"),
+                                                                  color: .yellow), to: id) }
+        try await redactAll(user, in: document)
+        XCTAssertTrue(document.plan.hasRedactions)
+        XCTAssertEqual(RedactionReview(document, pages: [id]).findings, [])
     }
 
     func testReviewReportsAreasWithoutText() throws {
