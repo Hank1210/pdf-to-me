@@ -93,6 +93,8 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
 
     private func configureSplitView() {
         let sidebar = NSHostingController(rootView: SidebarView(model: model))
+        // Die Größe gibt das Fenster vor: Eine leere Liste („Keine Ergebnisse“) zöge es sonst zusammen und hielte es fest.
+        sidebar.sizingOptions = []
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
         sidebarItem.minimumThickness = 160
         sidebarItem.maximumThickness = 360

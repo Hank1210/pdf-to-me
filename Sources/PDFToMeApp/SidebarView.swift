@@ -40,7 +40,7 @@ struct SidebarView: View {
             case .search: SearchResultsList(model: model)
             }
         }
-        .frame(minWidth: 160)
+        .frame(minWidth: 160, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 

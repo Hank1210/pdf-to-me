@@ -6,6 +6,11 @@ All notable user-facing changes to PDF to me are documented here. The format fol
 
 ## [Unreleased]
 
+### Fixed
+
+- The window no longer shrinks and gets stuck at a small height when a search has no results or a PDF has no table of
+  contents.
+
 ## [1.2.0] - 2026-12-25
 
 ### Added
