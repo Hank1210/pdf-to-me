@@ -79,6 +79,49 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertEqual(loaded.pages.map(\.rotation), plan.pages.map(\.rotation))
     }
 
+    /// Von Version 1.1.0 selbst geschrieben, mit jeder Operation, die sie kannte. Nach einem Update bleibt ungesicherte
+    /// Arbeit erhalten: lesbar, weiter bearbeitbar und Schritt für Schritt zurückzunehmen.
+    func testSessionFromVersion1_1Loads() throws {
+        func id(_ number: Int) -> UUID { UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", number))! }
+        let a = id(1).uuidString, b = id(2).uuidString
+        func page(_ number: Int, _ index: Int, _ source: String, text: Bool = false, rotation: Int = 0) -> String {
+            #"{"id":"\#(id(number))","index":\#(index),"recognizesText":\#(text),"rotation":\#(rotation),"source":"\#(source)"}"#
+        }
+        let image = #"{"bookmark":"Ag==","displayName":"B.png","id":"\#(b)","kind":"image","pageCount":1,"sha256":"bb"}"#
+        let json = """
+            {"id":"\(id(9))",
+            "pages":[\(page(13, 3, a)),\(page(10, 0, a, text: true, rotation: 90)),\(page(20, 0, b)),\(page(12, 2, a))],
+            "redoStack":[{"rotate":{"by":180,"ids":["\(id(20))"]}}],
+            "sources":[{"bookmark":"AQ==","displayName":"A.pdf","id":"\(a)","kind":"pdf","pageCount":4,"sha256":"aa"},\(image)],
+            "undoStack":[
+            {"insert":{"addedSources":[\(image)],"pages":[\(page(20, 0, b))],"position":1}},
+            {"rotate":{"by":90,"ids":["\(id(10))"]}},
+            {"move":{"from":[4],"ids":["\(id(13))"],"to":0}},
+            {"remove":{"pages":[\(page(11, 1, a))],"positions":[3]}},
+            {"recognizeText":{"ids":["\(id(10))","\(id(12))"]}},
+            {"stopRecognizingText":{"ids":["\(id(12))"]}}]}
+            """
+        try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
+        try Data(json.utf8).write(to: store.url(for: id(9)))
+
+        let stored = try store.loadAll()
+        XCTAssertEqual(stored.damaged, [])
+        var plan = try XCTUnwrap(stored.sessions.first)
+        XCTAssertEqual(plan.pages.map(\.id), [13, 10, 20, 12].map(id))
+        XCTAssertEqual(plan.pages.map(\.recognizesText), [false, true, false, false])
+        XCTAssertEqual(plan.pages[1].rotation, .quarter)
+
+        try plan.redo()
+        XCTAssertEqual(plan.pages[2].rotation, .half)
+        try plan.addAnnotation(PageAnnotation(kind: .note(at: PagePoint(x: 50, y: 50), text: "Neu"), color: .yellow),
+                               to: id(10))
+        try store.save(plan)
+        plan = try store.load(plan.id)
+        XCTAssertEqual(plan.pages[1].annotations.count, 1)
+        while !plan.undoStack.isEmpty { try plan.undo() }
+        XCTAssertEqual(plan.pages, (0..<4).map { PageRef(id: id(10 + $0), source: id(1), index: $0) })
+    }
+
     func testSaveReplacesPreviousVersion() throws {
         var plan = try samplePlan()
         try store.save(plan)
