@@ -154,8 +154,22 @@ Store.
 
    Terminal must report `OK`. Do not install the app if the check fails.
 3. Unpack the zip and move "PDF to me" into Applications.
-4. Open the app. macOS will say it cannot verify the developer.
-5. Go to System Settings → Privacy & Security and click "Open Anyway".
+4. Open the app. macOS blocks it the first time; see [If macOS does not open the app](#if-macos-does-not-open-the-app).
+
+### If macOS does not open the app
+
+The first time you open the app, macOS usually shows this message:
+
+> Apple could not verify "PDF to me" is free of malware that may harm your Mac or compromise your privacy.
+
+This does not mean that malware was found. Apple has not checked the app because it is not notarized. To open it anyway:
+
+1. Click "Done" in the message, not "Move to Trash".
+2. Open System Settings → Privacy & Security and scroll down to "Security".
+3. Next to the note about "PDF to me", click "Open Anyway" and confirm with your password or Touch ID.
+4. If the message appears again, click "Open Anyway" there.
+
+German instructions / Deutsche Anleitung: [COMMUNITY_INSTALLATION.md](COMMUNITY_INSTALLATION.md#wenn-macos-die-app-nicht-öffnet).
 
 macOS may ask again after an update. The app's data is kept.
 
@@ -189,8 +203,8 @@ Details are in [PRIVACY.md](PRIVACY.md).
 
 ## Troubleshooting
 
-- **"PDF to me" cannot be opened.** The app is not notarized. Allow it under System Settings → Privacy & Security →
-  "Open Anyway".
+- **"PDF to me" cannot be opened.** The app is not notarized. See
+  [If macOS does not open the app](#if-macos-does-not-open-the-app).
 
 - **A PDF cannot be opened.** The file may be damaged. The app shows the reason. Try opening it in Preview; if
   Preview cannot open it either, the file itself is the problem.
