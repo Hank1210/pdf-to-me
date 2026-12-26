@@ -6,7 +6,23 @@ All notable user-facing changes to PDF to me are documented here. The format fol
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-26
+
+### Added
+
+- Redaction: Edit › Redact, or the tool in the annotation bar, blacks out selected text or a rectangle that you draw.
+  In the new file, each page with a redaction is replaced by an image with black areas, so the content under them is
+  removed, not just covered. The remaining text of these pages is recognized again and stays searchable. Annotations,
+  links and form fields that touch a black area are left out, and so are the title, author and keywords of the file.
+- Redact All Matches in the search results redacts every match in the document, by default including the rest of the word.
+- Before saving, the app warns you if it finds redacted text elsewhere in the pages you save. It does not find other
+  spellings or text that exists only in images, so please check the result yourself.
+- Printing a document with redactions prints the redacted pages.
+
 ### Changed
+
+- The check before saving now also covers redactions: the areas must be black, and nothing of the original content of
+  these pages may be left.
 
 - Search now also finds words that are hyphenated at the end of a line, broken across lines or letter-spaced, first and
   last names below each other or written as "Last, First", and text in form fields.
@@ -105,7 +121,8 @@ First public version.
 - Community build: ad hoc signed, not notarized, published as a zip file with a SHA-256 checksum.
 - German and English user interface.
 
-[Unreleased]: https://github.com/Hank1210/pdf-to-me/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/Hank1210/pdf-to-me/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/Hank1210/pdf-to-me/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Hank1210/pdf-to-me/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Hank1210/pdf-to-me/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Hank1210/pdf-to-me/releases/tag/v1.0.0

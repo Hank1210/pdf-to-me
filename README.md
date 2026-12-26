@@ -8,12 +8,12 @@
 
 A native macOS app for everyday work with PDFs. Read documents, rearrange their pages, merge several files into one
 or split one into several. Add annotations, fill in forms and place your signature. Make scanned pages searchable and
-files smaller.
+files smaller. Redact what others should not see.
 
 The app needs no account, no cloud storage and no subscription. Your documents stay on your Mac, and your original
 files are never changed.
 
-> **Status:** version 1.2.0 is available on [GitHub Releases](https://github.com/Hank1210/pdf-to-me/releases).
+> **Status:** version 1.3.0 is available on [GitHub Releases](https://github.com/Hank1210/pdf-to-me/releases).
 
 PDF to me is the sister app of [Scan to me](https://github.com/Hank1210/scan-to-me).
 
@@ -26,7 +26,8 @@ PDF to me is the sister app of [Scan to me](https://github.com/Hank1210/scan-to-
 
 - **Continuous scrolling** with zoom and an optional two-page view.
 
-- **Search** across the whole document. Matches are listed by page.
+- **Search** across the whole document, including form fields. Matches are listed by page. The search also finds words
+  that are hyphenated at the end of a line, and names written as "Last, First" or below each other.
 
 - **Table of contents and thumbnails.** The sidebar shows the document's outline or a thumbnail for every page.
 
@@ -82,6 +83,23 @@ PDF to me is the sister app of [Scan to me](https://github.com/Hank1210/scan-to-
 - **Digitally signed documents.** The app warns you before you fill them in or sign them, because the saved copy no
   longer has a valid digital signature.
 
+### Redact
+
+- **Redact text and areas.** Edit › Redact, or the last tool in the annotation bar, blacks out selected text or a
+  rectangle that you draw. Until you save, you can undo it or click a black area to remove it.
+
+- **Redact All Matches.** Search for a word or name and redact every match at once, by default including the rest of the
+  word. On scanned pages with recognized text, the app looks for the place in the image itself.
+
+- **The content is removed, not covered.** In the new file, each page with a redaction is an image with black areas; its
+  remaining text is recognized again so that it can be searched. Other pages stay as they are. Annotations, links and
+  form fields that touch a black area are left out, and so are the title, author and keywords of the file. The new file
+  is named, for example, `Contract (redacted).pdf`.
+
+- **Please check the result yourself.** Before saving, the app warns you if it finds redacted text elsewhere in the pages
+  you save. It does not find other spellings or text that exists only in images. On scans, check that every place is
+  completely covered. Your original still contains everything, so only share the new file.
+
 ### Safe saving
 
 - **Your original is never changed.** Saving always creates a new file, such as `Contract (edited).pdf`.
@@ -103,8 +121,7 @@ German and English user interface.
 
 Planned next, roughly in this order:
 
-1. Editing existing text and replacing images in a limited way; true redaction that removes the content; version
-   history
+1. Editing existing text and replacing images in a limited way; version history
 2. Optional AI help: split suggestions, file names, questions about a document
 
 ## What PDF to me does not do
