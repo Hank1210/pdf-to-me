@@ -1,6 +1,6 @@
 version: 2
 updates:
-  # DocKit (gemeinsamer Code mit Scan to me)
+  # DocKit (gemeinsamer Code mit Paper to me)
   - package-ecosystem: "swift"
     directory: "/"
     schedule:

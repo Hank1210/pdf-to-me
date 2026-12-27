@@ -1,6 +1,6 @@
 // Zeichnet das App-Symbol von PDF to me als PNG mit 1024 × 1024 Pixeln.
 // Aufruf: swift Scripts/make-icon.swift <Ziel.png>. build-app.sh macht daraus mit iconutil die AppIcon.icns.
-// Das Symbol entsteht beim Bauen, damit keine Binärdatei im Repo liegt. Stil wie Scan to me: Verlauf, weißes Blatt,
+// Das Symbol entsteht beim Bauen, damit keine Binärdatei im Repo liegt. Stil wie Paper to me: Verlauf, weißes Blatt,
 // oranges Abzeichen; hier blau mit zwei Seiten (zusammenführen und ordnen). Keine SF Symbols, Apple erlaubt sie
 // nicht in App-Symbolen.
 import AppKit

@@ -14,7 +14,7 @@ let package = Package(
         .executable(name: "PDFToMeApp", targets: ["PDFToMeApp"]),
     ],
     dependencies: [
-        // Gemeinsamer Code mit Scan to me (Lokalisierung, später Texterkennung).
+        // Gemeinsamer Code mit Paper to me (Lokalisierung, später Texterkennung).
         // Lokal mitentwickeln: swift package edit doc-kit --path ../doc-kit
         .package(url: "https://github.com/Hank1210/doc-kit.git", from: "1.0.0"),
     ],

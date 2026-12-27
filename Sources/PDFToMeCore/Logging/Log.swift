@@ -29,7 +29,7 @@ public enum LogValue {
 /// Meldungen und Feldnamen sind `StaticString`, also feste Texte im Code. Werte sind `LogValue`. Damit erzwingt schon
 /// der Compiler, dass weder Dokumentinhalt noch Dateinamen noch Passwörter ins Protokoll gelangen.
 ///
-/// Eigener Logger, keine Kopie von `ScanLog` aus Scan to me; in M0 wird geprüft, ob beide in DocKit zusammengehen.
+/// Eigener Logger, keine Kopie von `ScanLog` aus Paper to me; in M0 wird geprüft, ob beide in DocKit zusammengehen.
 public final class Log: @unchecked Sendable {
     public enum Level: String {
         case info = "INFO"

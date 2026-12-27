@@ -15,7 +15,7 @@ files are never changed.
 
 > **Status:** version 1.3.0 is available on [GitHub Releases](https://github.com/Hank1210/pdf-to-me/releases).
 
-PDF to me is the sister app of [Scan to me](https://github.com/Hank1210/scan-to-me) and
+PDF to me is the sister app of [Paper to me](https://github.com/Hank1210/paper-to-me) and
 [Pic to me](https://github.com/Hank1210/pic-to-me).
 
 ## Features
