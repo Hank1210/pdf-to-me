@@ -58,6 +58,11 @@ final class ToMeSplitViewController: NSSplitViewController {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    func showInspector() {
+        guard splitViewItems[2].isCollapsed else { return }
+        splitViewItems[2].animator().isCollapsed = false
+    }
+
     private static func canvasController(_ canvas: NSView, status: some View) -> NSViewController {
         let bar = NSHostingView(rootView: status)
         bar.sizingOptions = []

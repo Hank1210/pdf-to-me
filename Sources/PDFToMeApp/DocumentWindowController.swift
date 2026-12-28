@@ -117,9 +117,9 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         if usesNewDesign {
             let content = makeCanvas()
             splitViewController = ToMeSplitViewController(
-                state: shell, sidebar: sidebar, canvas: content, status: DesignStatus(model: model, zoom: zoom),
-                inspector: DesignInspector(model: model, save: { [weak self] in self?.saveCopy(nil) },
-                                           saveReduced: { [weak self] in self?.saveReduced(nil) }),
+                state: shell, sidebar: sidebar, canvas: content,
+                status: DesignStatus(model: model, zoom: zoom, showForm: { [weak self] in self?.showFormInInspector() }),
+                inspector: DesignInspector(model: model, tasks: tasks, actions: self),
                 autosaveName: "ToMeDocumentSplitView")
             return
         }
@@ -137,9 +137,9 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         splitViewController.splitView.autosaveName = "DocumentSplitView"
     }
 
-    /// Neues Design: die Seite mit der schwebenden Leiste. Der Formular-Hinweis zieht erst mit dem Inspektor um.
+    /// Neues Design: die Seite mit der schwebenden Leiste. Der Formular-Hinweis steht im Inspektor.
     private func makeCanvas() -> NSView {
-        let canvas = ToMeCanvasView(content: stack([makeFormBar(), pdfView]), bar: DesignFloatingBar(
+        let canvas = ToMeCanvasView(content: pdfView, bar: DesignFloatingBar(
             model: model, tasks: tasks, done: { [weak self] in self?.endAnnotating() },
             confirmSignature: { [weak self] in self?.signaturePlacer.confirm() },
             cancelSignature: { [weak self] in self?.signaturePlacer.end() }))
@@ -359,6 +359,12 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
     func select(_ task: DesignTask) {
         tasks.select(task, setAnnotating: setAnnotating)
         window?.invalidateCursorRects(for: pdfView)
+    }
+
+    /// „Formular“ in der Statusleiste: der volle Hinweis, auch bei ausgeblendetem Inspektor.
+    func showFormInInspector() {
+        select(.read)
+        (splitViewController as? ToMeSplitViewController)?.showInspector()
     }
 
     /// Hält Untertitel und Aufgabenwahl auf dem Stand des Modells, auch nach Menübefehlen und Tastenkürzeln.

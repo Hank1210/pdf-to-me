@@ -369,24 +369,98 @@ final class DesignTests: XCTestCase {
 
     /// Der Inspektor einzeln: Im ganzen Fenster zeichnet macOS die rechte Spalte nicht in das Vorschaubild.
     func testRendersInspector() throws {
+        try Self.form().write(to: file)
         let model = DocumentViewModel(working: try WorkingDocument(opening: file, sessionStore: nil))
+        let tasks = DesignTasks(model: model)
         for language in AppLanguage.allCases {
             Localization.current = language
+            // Auch der Formular-Hinweis soll in der Sprache des Bildes stehen.
+            model.previewDidChange()
             for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-                let view = DesignInspector(model: model, save: {}, saveReduced: {})
-                    .background(Color(nsColor: .windowBackgroundColor))
-                let size = CGSize(width: ToMeTokens.inspectorWidth.lowerBound, height: 640)
-                let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled],
-                                      backing: .buffered, defer: false)
-                window.isReleasedWhenClosed = false
-                defer { window.close() }
-                window.appearance = NSAppearance(named: appearance)
-                window.contentView = NSHostingView(rootView: view)
-                window.setContentSize(size)
-                RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-                try save(picture(of: window), "\(language.rawValue)-inspector-\(name)")
+                for task in DesignTask.allCases {
+                    tasks.select(task) { model.annotating = $0 }
+                    let view = DesignInspector(model: model, tasks: tasks, actions: nil)
+                        .background(Color(nsColor: .windowBackgroundColor))
+                    let size = CGSize(width: ToMeTokens.inspectorWidth.lowerBound, height: 640)
+                    let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled],
+                                          backing: .buffered, defer: false)
+                    window.isReleasedWhenClosed = false
+                    defer { window.close() }
+                    window.appearance = NSAppearance(named: appearance)
+                    window.contentView = NSHostingView(rootView: view)
+                    window.setContentSize(size)
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+                    try save(picture(of: window), "\(language.rawValue)-inspector-\(task)-\(name)")
+                }
             }
         }
+    }
+
+    // MARK: Inspektor
+
+    func testInspectorShowsWhatBelongsToTheTask() throws {
+        let model = DocumentViewModel(working: try WorkingDocument(opening: file, sessionStore: nil))
+        let tasks = DesignTasks(model: model)
+        let inspector = DesignInspector(model: model, tasks: tasks, actions: nil)
+        let set: (Bool) -> Void = { model.annotating = $0 }
+        XCTAssertEqual(inspector.sections, [.save])
+        tasks.select(.pages, setAnnotating: set)
+        XCTAssertEqual(inspector.sections, [.pages, .recognition, .save])
+        tasks.select(.annotate, setAnnotating: set)
+        XCTAssertEqual(inspector.sections, [.tool, .save])
+        tasks.select(.redact, setAnnotating: set)
+        XCTAssertEqual(inspector.sections, [.tool, .save])
+        tasks.select(.pages, setAnnotating: set)
+        model.isPlacingSignature = true
+        XCTAssertEqual(inspector.sections, [.tool, .save])
+    }
+
+    func testInspectorNamesThePagesItActsOn() throws {
+        Localization.current = .de
+        let model = DocumentViewModel(working: try WorkingDocument(opening: file, sessionStore: nil))
+        let inspector = DesignInspector(model: model, tasks: DesignTasks(model: model), actions: nil)
+        // Ohne Auswahl gilt die aktuelle Seite.
+        XCTAssertEqual(inspector.selection, "Seite 1 ausgewählt")
+        model.selectedPages = [model.pageIDs[2]]
+        XCTAssertEqual(inspector.selection, "Seite 3 ausgewählt")
+        model.selectedPages = Set(model.pageIDs)
+        XCTAssertEqual(inspector.selection, "3 Seiten ausgewählt")
+    }
+
+    /// Der Formular-Hinweis steht im Inspektor statt über der Seite; „Formular“ in der Statusleiste holt ihn hervor.
+    func testFormNoticeMovesToTheInspector() throws {
+        try Self.form().write(to: file)
+        try withWindow(newDesign: true) { controller, window in
+            let canvas = try canvas(window)
+            let pdf = try XCTUnwrap(window.initialFirstResponder as? PDFView)
+            XCTAssertEqual(pdf.frame.height, canvas.bounds.height, accuracy: 0.5)
+            XCTAssertNotNil(try XCTUnwrap(working).formNotice)
+            let split = try XCTUnwrap(window.contentViewController as? NSSplitViewController)
+            split.splitViewItems[2].isCollapsed = true
+            controller.select(.annotate)
+            controller.showFormInInspector()
+            spin(0.6)
+            XCTAssertFalse(split.splitViewItems[2].isCollapsed)
+            XCTAssertEqual(controller.tasks.current, .read)
+        }
+    }
+
+    func testOldDesignKeepsTheFormBar() throws {
+        try Self.form().write(to: file)
+        try withWindow(newDesign: false) { _, window in
+            let pdf = try XCTUnwrap(window.initialFirstResponder as? PDFView)
+            XCTAssertLessThan(pdf.frame.height, try XCTUnwrap(pdf.superview).bounds.height - 20)
+        }
+    }
+
+    /// Die Ansicht darf das Fenster nicht festhalten.
+    func testClosedWindowIsReleased() throws {
+        weak var released: DocumentWindowController?
+        try autoreleasepool {
+            try withWindow(newDesign: true) { controller, _ in released = controller }
+        }
+        spin(0.5)
+        XCTAssertNil(released)
     }
 
     // MARK: Hilfen
@@ -427,6 +501,28 @@ final class DesignTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try XCTUnwrap(picture.representation(using: .png, properties: [:]))
             .write(to: folder.appendingPathComponent("\(name).png"))
+    }
+
+    /// Eine erzeugte Seite mit einem Textfeld.
+    private static func form() -> Data {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /DA (/Helv 12 Tf 0 g) >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Annots [4 0 R] >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (Jane Doe) /DA (/Helv 12 Tf 0 g) "
+                + "/Rect [72 600 272 624] /P 3 0 R /F 4 >>",
+        ]
+        var pdf = "%PDF-1.7\n"
+        var offsets: [Int] = []
+        for (index, body) in objects.enumerated() {
+            offsets.append(pdf.utf8.count)
+            pdf += "\(index + 1) 0 obj\n\(body)\nendobj\n"
+        }
+        let xref = pdf.utf8.count
+        pdf += "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
+        for offset in offsets { pdf += String(format: "%010d 00000 n \n", offset) }
+        pdf += "trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(xref)\n%%EOF\n"
+        return Data(pdf.utf8)
     }
 
     /// Drei erzeugte A4-Seiten mit Überschrift und Blindtext.
