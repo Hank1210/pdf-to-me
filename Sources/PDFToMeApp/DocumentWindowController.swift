@@ -22,6 +22,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
     /// Aufgabenwahl und Zoomanzeige des neuen Designs.
     let tasks: DesignTasks
     private let zoom = DesignZoom()
+    let saved = DesignSaved()
     private var observers: [NSObjectProtocol] = []
 
     init(document: PDFToMeDocument, working: WorkingDocument, shell: ToMeShellState) {
@@ -118,7 +119,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
             let content = makeCanvas()
             splitViewController = ToMeSplitViewController(
                 state: shell, sidebar: sidebar, canvas: content,
-                status: DesignStatus(model: model, zoom: zoom, showForm: { [weak self] in self?.showFormInInspector() }),
+                status: DesignStatus(model: model, zoom: zoom, saved: saved, showForm: { [weak self] in self?.showFormInInspector() }),
                 inspector: AnyView(DesignInspector(model: model, tasks: tasks, actions: self)),
                 autosaveName: "ToMeDocumentSplitView")
             return
@@ -467,7 +468,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
 
     func saveCopy(_ sender: Any?) {
         guard let pdfDocument, let window else { return }
-        afterRecognition { SaveFlow.saveCopy(of: pdfDocument, window: window) }
+        afterRecognition { [onSaved] in SaveFlow.saveCopy(of: pdfDocument, window: window, onSaved: onSaved) }
     }
 
     /// „Speichern …“ in der Rückfrage beim Schließen. Meldet, ob gespeichert wurde und das Fenster schließen darf.
@@ -481,7 +482,14 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
     /// Wie „Als Kopie speichern“, aber mit Bildern auf 150 dpi als JPEG; meldet die Größe vorher und nachher.
     func saveReduced(_ sender: Any?) {
         guard let pdfDocument, let window else { return }
-        afterRecognition { SaveFlow.saveCopy(of: pdfDocument, window: window, reduceImages: true) }
+        afterRecognition { [onSaved] in
+            SaveFlow.saveCopy(of: pdfDocument, window: window, reduceImages: true, onSaved: onSaved)
+        }
+    }
+
+    /// Im neuen Design steht ein reiner Erfolg in der Statusleiste statt in einem Dialog.
+    private var onSaved: (([URL]) -> Void)? {
+        usesNewDesign ? { [saved] in saved.show($0) } : nil
     }
 
     func splitDocument(_ sender: Any?) {
@@ -493,9 +501,9 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         var sheet: NSViewController?
         let view = SplitSheet(
             pageCount: working.plan.pages.count, stem: working.stem,
-            onSplit: { parts in
+            onSplit: { [onSaved] parts in
                 if let sheet { window.contentViewController?.dismiss(sheet) }
-                SaveFlow.split(working, into: parts, window: window)
+                SaveFlow.split(working, into: parts, window: window, onSaved: onSaved)
             },
             onCancel: { if let sheet { window.contentViewController?.dismiss(sheet) } })
         let controller = NSHostingController(rootView: view)
@@ -533,7 +541,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
 
     func extractPages(_ ids: [PageRef.ID]) {
         guard let window, let working = pdfDocument?.working, !ids.isEmpty else { return }
-        afterRecognition { SaveFlow.extract(ids, of: working, window: window) }
+        afterRecognition { [onSaved] in SaveFlow.extract(ids, of: working, window: window, onSaved: onSaved) }
     }
 
     // MARK: Texterkennung

@@ -1,7 +1,7 @@
 import AppKit
 import DocKit
 import PDFKit
-import PDFToMeCore
+@testable import PDFToMeCore
 import SwiftUI
 import XCTest
 @testable import PDFToMeApp
@@ -523,20 +523,66 @@ final class DesignTests: XCTestCase {
         let model = DocumentViewModel(working: try WorkingDocument(opening: file, sessionStore: nil))
         for language in AppLanguage.allCases {
             Localization.current = language
-            for state in ["progress", "selection"] {
+            for state in ["progress", "selection", "saved", "savedParts"] {
                 model.recognitionProgress = state == "progress" ? (12, 345) : nil
                 model.selectedPages = state == "selection" ? Set(model.pageIDs) : []
+                let saved = DesignSaved()
+                if state == "saved" { saved.show([URL(fileURLWithPath: "/tmp/Mietvertrag Musterstraße (bearbeitet).pdf")]) }
+                if state == "savedParts" { saved.show(["a", "b", "c"].map { URL(fileURLWithPath: "/tmp/\($0).pdf") }) }
                 let window = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
                 window.isReleasedWhenClosed = false
                 defer { window.close() }
                 let size = CGSize(width: ToMeTokens.minimumCanvasWidth, height: ToMeTokens.statusBarHeight)
-                window.contentView = NSHostingView(rootView: DesignStatus(model: model, zoom: DesignZoom(), showForm: {})
+                window.contentView = NSHostingView(rootView: DesignStatus(model: model, zoom: DesignZoom(), saved: saved, showForm: {})
                     .frame(width: size.width))
                 window.setContentSize(size)
                 spin(0.3)
                 try save(picture(of: window), "\(language.rawValue)-status-\(state)")
             }
         }
+    }
+
+    // MARK: Meldungen
+
+    func testOnlyPlainSuccessGoesToTheStatusBar() {
+        let plain = SaveResult(url: file, warnings: [])
+        XCTAssertFalse(SaveFlow.needsDialog([plain, plain], failures: [], sizes: nil, redacted: false))
+        XCTAssertTrue(SaveFlow.needsDialog([], failures: [], sizes: nil, redacted: false))
+        XCTAssertTrue(SaveFlow.needsDialog([plain], failures: [], sizes: nil, redacted: true))
+        XCTAssertTrue(SaveFlow.needsDialog([plain], failures: ["Seite 2"], sizes: nil, redacted: false))
+        let warned = SaveResult(url: file, warnings: [.requiredFieldsEmpty(count: 1)])
+        XCTAssertTrue(SaveFlow.needsDialog([plain, warned], failures: [], sizes: nil, redacted: false))
+    }
+
+    /// Extrahieren speichert wirklich und meldet es nur im neuen Design in der Statusleiste. Den Dialog der alten
+    /// Oberfläche zeigt macOS in unsichtbaren Fenstern nicht; er lässt sich hier nicht prüfen.
+    func testExtractingReportsInTheStatusBar() throws {
+        for newDesign in [true, false] {
+            try withWindow(newDesign: newDesign) { controller, window in
+                let working = try XCTUnwrap(working)
+                var files: [URL] = []
+                let onSaved: ([URL]) -> Void = { files = $0; controller.saved.show($0) }
+                SaveFlow.extract([working.plan.pages[1].id], of: working, window: window, onSaved: newDesign ? onSaved : nil)
+                spin(0.3)
+                let name = working.stem + " (2).pdf"
+                let target = file.deletingLastPathComponent().appendingPathComponent(name)
+                defer { try? FileManager.default.removeItem(at: target) }
+                XCTAssertEqual(PDFDocument(url: target)?.pageCount, 1)
+                XCTAssertEqual(files.map(\.lastPathComponent), newDesign ? [name] : [])
+                XCTAssertEqual(controller.saved.result?.files.count, newDesign ? 1 : nil)
+            }
+        }
+    }
+
+    func testNewerSavedMessageStays() throws {
+        let saved = DesignSaved()
+        saved.show([file])
+        let first = try XCTUnwrap(saved.result)
+        saved.show([file])
+        saved.close(first)
+        let second = try XCTUnwrap(saved.result)
+        saved.close(second)
+        XCTAssertNil(saved.result)
     }
 
     // MARK: Hilfen

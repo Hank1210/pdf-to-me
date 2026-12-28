@@ -44,6 +44,7 @@ final class DesignZoom {
 struct DesignStatus: View {
     let model: DocumentViewModel
     let zoom: DesignZoom
+    let saved: DesignSaved
     /// Zeigt den vollen Formular-Hinweis im Inspektor.
     let showForm: () -> Void
 
@@ -58,6 +59,9 @@ struct DesignStatus: View {
             if let progress = model.recognitionProgress {
                 Divider().frame(height: 12)
                 recognition(done: progress.done, total: progress.total)
+            } else if let result = saved.result {
+                Divider().frame(height: 12)
+                DesignSavedStatus(saved: saved, result: result)
             } else if let hint {
                 Divider().frame(height: 12)
                 Text(hint)

@@ -14,9 +14,10 @@ enum SaveFlow {
     /// Speichert das ganze Dokument als neue Datei neben dem Original, z. B. `Vertrag (bearbeitet).pdf`.
     /// Mit `reduceImages` werden die Bilder verkleinert (`Vertrag (verkleinert).pdf`), und die Meldung nennt die
     /// Größe ohne und mit Verkleinerung. `true`, wenn gespeichert wurde.
+    /// `onSaved` übernimmt die reine Erfolgsmeldung (neues Design); siehe `needsDialog`.
     @discardableResult
     static func saveCopy(of document: PDFToMeDocument, window: NSWindow, reportResult: Bool = true,
-                         reduceImages: Bool = false) -> Bool {
+                         reduceImages: Bool = false, onSaved: (([URL]) -> Void)? = nil) -> Bool {
         guard let working = document.working else { return false }
         guard confirmRedactions(in: working, pages: working.plan.pages.map(\.id)) else { return false }
         let baseName = working.plan.hasRedactions
@@ -29,12 +30,15 @@ enum SaveFlow {
         else { return false }
         document.updateChangeCount(.changeCleared)
         working.discardSession()
-        if reportResult { report([result], sizes: sizes, redacted: working.plan.hasRedactions, window: window) }
+        if reportResult {
+            report([result], sizes: sizes, redacted: working.plan.hasRedactions, window: window, onSaved: onSaved)
+        }
         return true
     }
 
     /// Speichert die gewählten Seiten als neue Datei, z. B. `Vertrag (3–5).pdf`.
-    static func extract(_ ids: [PageRef.ID], of working: WorkingDocument, window: NSWindow) {
+    static func extract(_ ids: [PageRef.ID], of working: WorkingDocument, window: NSWindow,
+                        onSaved: (([URL]) -> Void)? = nil) {
         do {
             let plan = try working.plan.extracting(ids)
             let positions = ids.compactMap { working.plan.position(of: $0) }
@@ -43,7 +47,7 @@ enum SaveFlow {
                                                     redacted: plan.hasRedactions)
             if let (result, _) = save(plan, contents: working.contents, folder: working.defaultFolder,
                                       baseName: baseName, textLayers: working.recognitionCache, window: window) {
-                report([result], redacted: plan.hasRedactions, window: window)
+                report([result], redacted: plan.hasRedactions, window: window, onSaved: onSaved)
             }
         } catch {
             showError(error, window: window)
@@ -51,7 +55,8 @@ enum SaveFlow {
     }
 
     /// Teilt das Dokument; jeder Teil wird einzeln gespeichert und das Ergebnis gesammelt gemeldet.
-    static func split(_ working: WorkingDocument, into parts: [SplitPart], window: NSWindow) {
+    static func split(_ working: WorkingDocument, into parts: [SplitPart], window: NSWindow,
+                      onSaved: (([URL]) -> Void)? = nil) {
         let ids = parts.flatMap { working.plan.pages[($0.first - 1)..<$0.last] }.map(\.id)
         guard confirmRedactions(in: working, pages: ids),
               var options = writeOptions(for: working.plan, window: window),
@@ -72,7 +77,7 @@ enum SaveFlow {
                 failures.append(label + reason(error))
             }
         }
-        report(saved, failures: failures, redacted: working.plan.hasRedactions, window: window)
+        report(saved, failures: failures, redacted: working.plan.hasRedactions, window: window, onSaved: onSaved)
     }
 
     // MARK: Schwärzen
@@ -212,8 +217,16 @@ enum SaveFlow {
 
     // MARK: Meldungen
 
+    /// Ob es mehr zu sagen gibt als „gespeichert“: Schwärzungen, Warnungen, Fehler oder der Größenvergleich.
+    static func needsDialog(_ saved: [SaveResult], failures: [String], sizes: SizeComparison?, redacted: Bool) -> Bool {
+        saved.isEmpty || redacted || !failures.isEmpty || sizes != nil || saved.contains { !$0.warnings.isEmpty }
+    }
+
     private static func report(_ saved: [SaveResult], failures: [String] = [], sizes: SizeComparison? = nil,
-                               redacted: Bool = false, window: NSWindow) {
+                               redacted: Bool = false, window: NSWindow, onSaved: (([URL]) -> Void)?) {
+        if let onSaved, !needsDialog(saved, failures: failures, sizes: sizes, redacted: redacted) {
+            return onSaved(saved.map(\.url))
+        }
         let alert = NSAlert()
         let names = saved.map { "„\($0.url.lastPathComponent)“" }
         let namesEN = saved.map { "“\($0.url.lastPathComponent)”" }
