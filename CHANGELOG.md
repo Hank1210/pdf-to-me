@@ -6,6 +6,10 @@ All notable user-facing changes to PDF to me are documented here. The format fol
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-28
+
+Pre-release with changes to the preview of the new design.
+
 ### Changed
 
 - New design (preview): the start window shows the app icon and the claim, and a button next to the file name closes the
@@ -142,7 +146,8 @@ First public version.
 - Community build: ad hoc signed, not notarized, published as a zip file with a SHA-256 checksum.
 - German and English user interface.
 
-[Unreleased]: https://github.com/Hank1210/pdf-to-me/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/Hank1210/pdf-to-me/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/Hank1210/pdf-to-me/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/Hank1210/pdf-to-me/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Hank1210/pdf-to-me/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Hank1210/pdf-to-me/compare/v1.1.0...v1.2.0

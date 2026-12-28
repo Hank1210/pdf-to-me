@@ -14,7 +14,7 @@ The app needs no account, no cloud storage and no subscription. Your documents s
 files are never changed.
 
 > **Status:** version 1.3.0 is available on [GitHub Releases](https://github.com/Hank1210/pdf-to-me/releases). Version
-> 1.4.0 is available there as a pre-release with a preview of a new window design.
+> 1.4.1 is available there as a pre-release with a preview of a new window design.
 
 PDF to me is the sister app of [Paper to me](https://github.com/Hank1210/paper-to-me) and
 [Pic to me](https://github.com/Hank1210/pic-to-me).
@@ -121,7 +121,7 @@ German and English user interface. From version 1.4.0 on, you can choose the lan
 
 ### New design (preview)
 
-Version 1.4.0 contains a preview of a new window design. It is off by default. Turn on "New design (preview)" in Settings;
+Version 1.4 contains a preview of a new window design. It is off by default. Turn on "New design (preview)" in Settings;
 it applies to documents that you open afterwards. The toolbar then switches between Read, Pages, Annotate and Redact, an
 inspector on the right shows the options of the current task, and a status bar shows pages, zoom and progress. Feedback is
 welcome as a [GitHub issue](https://github.com/Hank1210/pdf-to-me/issues).
