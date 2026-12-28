@@ -6,6 +6,11 @@ All notable user-facing changes to PDF to me are documented here. The format fol
 
 ## [Unreleased]
 
+### Changed
+
+- New design (preview): the start window shows the app icon and the claim, and a button next to the file name closes the
+  document.
+
 ## [1.4.0] - 2026-12-28
 
 Pre-release with a preview of the new design.

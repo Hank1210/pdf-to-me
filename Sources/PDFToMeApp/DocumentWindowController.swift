@@ -215,6 +215,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         static let save = NSToolbarItem.Identifier("save")
         /// Nur im neuen Design.
         static let task = NSToolbarItem.Identifier("task")
+        static let close = NSToolbarItem.Identifier("close")
     }
 
     /// Alle Fenster einer Oberfläche teilen sich die Kennung: So gilt eine Anpassung überall und wird gemerkt.
@@ -233,7 +234,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         if usesNewDesign {
             // So verteilt, dass auch im kleinsten Fenster alles zu sehen ist: Der Platz über dem Inspektor zählt mit.
-            return [.toggleSidebar, .sidebarTrackingSeparator, ItemID.task, .flexibleSpace, ItemID.rotateLeft,
+            return [.toggleSidebar, .sidebarTrackingSeparator, ItemID.close, ItemID.task, .flexibleSpace, ItemID.rotateLeft,
                     ItemID.rotateRight, ItemID.insert, ItemID.recognize,
                     .inspectorTrackingSeparator, ItemID.sign, ItemID.twoPages, ItemID.save, ItemID.search, .toggleInspector]
         }
@@ -284,6 +285,14 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
             return button(identifier, loc("Unterschrift", "Signature"), "signature", #selector(addSignature(_:)))
         case ItemID.task:
             return taskItem()
+        case ItemID.close:
+            // Wie ⌘W: fragt bei ungesicherten Änderungen nach und schließt in Tabs nur diesen.
+            let item = button(identifier, loc("Schließen", "Close"), "xmark.circle", #selector(NSWindow.performClose(_:)))
+            item.target = window
+            item.toolTip = loc("Dokument schließen (⌘W)", "Close the document (⌘W)")
+            // Steht damit direkt vor dem Dateinamen.
+            item.isNavigational = true
+            return item
         case ItemID.save where usesNewDesign:
             let item = ToMeMainActionItem(itemIdentifier: identifier)
             item.configure(symbol: "square.and.arrow.down", label: loc("Als Kopie speichern", "Save as Copy"),

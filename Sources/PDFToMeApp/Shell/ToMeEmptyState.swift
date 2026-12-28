@@ -1,18 +1,25 @@
 import SwiftUI
 
-/// Leerer Zustand: graues Symbol, eine Zeile Text und ein Knopf.
+/// Leerer Zustand: Symbol, Name und Claim der App, eine Zeile Text und ein Knopf.
 struct ToMeEmptyState: View {
-    let symbol: String
+    let icon: NSImage
+    let name: String
+    let claim: String
     let text: String
     let buttonTitle: String
     let action: () -> Void
 
     var body: some View {
         VStack(spacing: 16) {
-            Image(systemName: symbol)
-                .font(.system(size: 64, weight: .light))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
+            VStack(spacing: 6) {
+                Image(nsImage: icon)
+                    .resizable()
+                    .frame(width: 96, height: 96)
+                    .accessibilityHidden(true)
+                Text(verbatim: name).font(.title.weight(.semibold))
+                Text(verbatim: claim).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .padding(.bottom, 12)
             Text(text)
                 .font(.title3)
                 .foregroundStyle(.secondary)

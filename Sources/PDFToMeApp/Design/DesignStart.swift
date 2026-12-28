@@ -63,7 +63,8 @@ private struct StartCanvas: View {
     @State private var isTargeted = false
 
     var body: some View {
-        ToMeEmptyState(symbol: "doc.text", text: loc("PDF hierher ziehen", "Drop a PDF here"),
+        ToMeEmptyState(icon: NSApp.applicationIconImage, name: AppIdentity.name, claim: AppIdentity.claim,
+                       text: loc("PDF hierher ziehen", "Drop a PDF here"),
                        buttonTitle: loc("Datei wählen …", "Choose File…"), action: choose)
             .contentShape(Rectangle())
             .dropDestination(for: URL.self) { urls, _ in

@@ -144,6 +144,18 @@ final class DesignTests: XCTestCase {
         }
     }
 
+    /// Der Knopf vor dem Dateinamen schließt das Dokument wie ⌘W.
+    func testCloseButtonClosesTheDocument() throws {
+        try withWindow(newDesign: true) { controller, window in
+            let close = try XCTUnwrap(window.toolbar?.items.first { $0.itemIdentifier.rawValue == "close" })
+            XCTAssertTrue(close.isNavigational)
+            XCTAssertTrue(close.target === window)
+            let closed = expectation(forNotification: NSWindow.willCloseNotification, object: window)
+            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(close.action), to: close.target, from: close))
+            wait(for: [closed], timeout: 10)
+        }
+    }
+
     func testAnnotateRemembersItsToolAfterRedacting() throws {
         let model = DocumentViewModel(working: try WorkingDocument(opening: file, sessionStore: nil))
         let tasks = DesignTasks(model: model)
@@ -224,11 +236,12 @@ final class DesignTests: XCTestCase {
         XCTAssertFalse(button.isEnabled)
     }
 
-    /// Alles passt in das kleinste Fenster; nichts rutscht in das Überlaufmenü.
-    func testToolbarFitsTheSmallestWindow() throws {
-        for language in AppLanguage.allCases {
+    /// In normaler Größe ist alles zu sehen. Im kleinsten Fenster dürfen nur zwei Einträge in das Überlaufmenü, die
+    /// auch im Inspektor stehen.
+    func testToolbarFitsTheWindow() throws {
+        for (language, size) in AppLanguage.allCases.flatMap({ [($0, ToMeTokens.minimumWindow), ($0, ToMeTokens.defaultWindow)] }) {
             Localization.current = language
-            try withWindow(newDesign: true, size: ToMeTokens.minimumWindow) { _, window in
+            try withWindow(newDesign: true, size: size) { _, window in
                 window.title = "Ein ziemlich langer Dateiname, wie er im Alltag vorkommt.pdf"
                 let split = try XCTUnwrap(window.contentViewController as? NSSplitViewController)
                 split.splitView.setPosition(ToMeTokens.idealSidebarWidth, ofDividerAt: 0)
@@ -238,7 +251,8 @@ final class DesignTests: XCTestCase {
                     .subtracting((toolbar.visibleItems ?? []).map(\.itemIdentifier))
                     // Trennlinien zählt macOS nie als sichtbar.
                     .subtracting([.sidebarTrackingSeparator, .inspectorTrackingSeparator])
-                XCTAssertEqual(hidden.map(\.rawValue), [], "\(language)")
+                let mayHide: Set<String> = size == ToMeTokens.minimumWindow ? ["insert", "recognize"] : []
+                XCTAssertEqual(Set(hidden.map(\.rawValue)).subtracting(mayHide), [], "\(language) \(size)")
                 XCTAssertEqual(window.subtitle, language == .de ? "3 Seiten" : "3 pages")
             }
         }
