@@ -27,7 +27,11 @@ import PDFToMeCore
 }
 
 /// Das Hauptmenü, im Code aufgebaut (die App hat keine Nib-Dateien). Alle Texte zweisprachig über `loc`.
+@MainActor
 enum MainMenu {
+    /// Nur im neuen Design zu sehen; die bisherige Oberfläche hat keinen Inspektor.
+    private(set) static weak var inspectorItem: NSMenuItem?
+
     static func make() -> NSMenu {
         let main = NSMenu()
         main.addItem(submenu(appMenu()))
@@ -52,6 +56,8 @@ enum MainMenu {
         let menu = NSMenu(title: name)
         menu.addItem(item(loc("Über \(name)", "About \(name)"),
                           #selector(NSApplication.orderFrontStandardAboutPanel(_:))))
+        menu.addItem(.separator())
+        menu.addItem(item(loc("Einstellungen …", "Settings…"), #selector(AppDelegate.showSettings(_:)), ","))
         menu.addItem(.separator())
         let services = NSMenu(title: loc("Dienste", "Services"))
         menu.addItem(submenu(services))
@@ -115,6 +121,11 @@ enum MainMenu {
                           #selector(DocumentActions.showOutline(_:)), "2", [.command, .option]))
         menu.addItem(item(loc("Seitenleiste ein-/ausblenden", "Toggle Sidebar"),
                           #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]))
+        let inspector = item(loc("Inspektor ein-/ausblenden", "Toggle Inspector"),
+                             #selector(NSSplitViewController.toggleInspector(_:)), "i", [.command, .control])
+        inspector.isHidden = !AppShell.state.usesNewDesign
+        menu.addItem(inspector)
+        inspectorItem = inspector
         menu.addItem(.separator())
         menu.addItem(item(loc("Vergrößern", "Zoom In"), #selector(PDFViewZoom.zoomIn(_:)), "+"))
         menu.addItem(item(loc("Verkleinern", "Zoom Out"), #selector(PDFViewZoom.zoomOut(_:)), "-"))

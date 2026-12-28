@@ -15,16 +15,22 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
     private let formFiller: FormFiller
     private var signatureBar: NSView?
     private let signaturePlacer: SignaturePlacer
-    private let splitViewController = NSSplitViewController()
+    private var splitViewController = NSSplitViewController()
+    /// Neues Design: anderes Gerüst mit eigenen Kennungen, damit sich die gemerkten Größen nicht überschreiben.
+    private let usesNewDesign: Bool
+    private let shell: ToMeShellState
     private var searchItem: NSSearchToolbarItem?
     private var pageObserver: NSObjectProtocol?
 
-    init(document: PDFToMeDocument, working: WorkingDocument) {
+    init(document: PDFToMeDocument, working: WorkingDocument, shell: ToMeShellState) {
+        self.shell = shell
+        usesNewDesign = shell.usesNewDesign
         model = DocumentViewModel(working: working)
         formFiller = FormFiller(pdfView: pdfView, model: model, document: document)
         signaturePlacer = SignaturePlacer(pdfView: pdfView, model: model)
+        let size = usesNewDesign ? ToMeTokens.defaultWindow : NSSize(width: 1000, height: 760)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760),
+            contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: true)
         window.tabbingMode = .preferred
@@ -34,8 +40,10 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         configurePDFView()
         configureSplitView()
         window.contentViewController = splitViewController
-        window.setContentSize(NSSize(width: 1000, height: 760))
-        window.setFrameAutosaveName("DocumentWindow")
+        window.setContentSize(size)
+        window.setFrameAutosaveName(usesNewDesign ? "ToMeDocumentWindow" : "DocumentWindow")
+        // Fenster beider Oberflächen nicht in denselben Tabs mischen.
+        if usesNewDesign { window.tabbingIdentifier = "ToMeDocumentWindow" }
         configureToolbar()
         window.initialFirstResponder = pdfView
 
@@ -95,11 +103,31 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         let sidebar = NSHostingController(rootView: SidebarView(model: model))
         // Die Größe gibt das Fenster vor: Eine leere Liste („Keine Ergebnisse“) zöge es sonst zusammen und hielte es fest.
         sidebar.sizingOptions = []
+        let content = makeContentStack()
+        if usesNewDesign {
+            splitViewController = ToMeSplitViewController(
+                state: shell, sidebar: sidebar, canvas: content, status: DesignStatus(model: model),
+                inspector: DesignInspector(model: model, save: { [weak self] in self?.saveCopy(nil) },
+                                           saveReduced: { [weak self] in self?.saveReduced(nil) }),
+                autosaveName: "ToMeDocumentSplitView")
+            return
+        }
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
         sidebarItem.minimumThickness = 160
         sidebarItem.maximumThickness = 360
         sidebarItem.canCollapse = true
+        let controller = NSViewController()
+        controller.view = content
+        let contentItem = NSSplitViewItem(viewController: controller)
+        contentItem.minimumThickness = 320
 
+        splitViewController.addSplitViewItem(sidebarItem)
+        splitViewController.addSplitViewItem(contentItem)
+        splitViewController.splitView.autosaveName = "DocumentSplitView"
+    }
+
+    /// Die Seite mit den Leisten darüber.
+    private func makeContentStack() -> NSView {
         // Über der Seite die Anmerkungsleiste, nur im Anmerkungsmodus sichtbar.
         let bar = NSHostingView(rootView: AnnotationBar(model: model) { [weak self] in
             self?.toggleAnnotationTools(nil)
@@ -133,14 +161,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         formBar.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         pdfView.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         pdfView.setContentHuggingPriority(.defaultLow, for: .vertical)
-        let content = NSViewController()
-        content.view = stack
-        let contentItem = NSSplitViewItem(viewController: content)
-        contentItem.minimumThickness = 320
-
-        splitViewController.addSplitViewItem(sidebarItem)
-        splitViewController.addSplitViewItem(contentItem)
-        splitViewController.splitView.autosaveName = "DocumentSplitView"
+        return stack
     }
 
     /// Nach einer neuen Vorschau: Felder hinterlegen und den Hinweis zeigen.
@@ -167,7 +188,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
     }
 
     private func configureToolbar() {
-        let toolbar = NSToolbar(identifier: "DocumentToolbar")
+        let toolbar = NSToolbar(identifier: usesNewDesign ? "ToMeDocumentToolbar" : "DocumentToolbar")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = true
@@ -180,6 +201,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         [.toggleSidebar, .sidebarTrackingSeparator, ItemID.rotateLeft, ItemID.rotateRight, ItemID.insert,
          ItemID.split, ItemID.recognize, ItemID.annotate, ItemID.sign, .flexibleSpace, ItemID.zoomOut, ItemID.zoomIn,
          ItemID.twoPages, .space, ItemID.save, ItemID.search]
+            + (usesNewDesign ? [.inspectorTrackingSeparator, .flexibleSpace, .toggleInspector] : [])
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {

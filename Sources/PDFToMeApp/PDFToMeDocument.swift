@@ -57,7 +57,7 @@ final class PDFToMeDocument: NSDocument {
 
     override func makeWindowControllers() {
         guard let working else { return }
-        addWindowController(DocumentWindowController(document: self, working: working))
+        addWindowController(DocumentWindowController(document: self, working: working, shell: AppShell.state))
         StartWindow.shared.close()
     }
 

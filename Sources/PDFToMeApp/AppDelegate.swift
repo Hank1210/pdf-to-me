@@ -21,5 +21,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    /// „Einstellungen …“ im App-Menü.
+    @objc func showSettings(_ sender: Any?) {
+        MainActor.assumeIsolated { SettingsWindow.shared.show() }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }

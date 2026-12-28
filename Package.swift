@@ -33,6 +33,8 @@ let package = Package(
         .target(name: "PDFToMeCore", dependencies: ["QPDFKit", .product(name: "DocKit", package: "doc-kit")]),
         // AppKit/SwiftUI-App, bleibt dünn.
         .executableTarget(name: "PDFToMeApp", dependencies: ["PDFToMeCore", .product(name: "DocKit", package: "doc-kit")]),
+        // Fenster des neuen Designs: Schalter und Vorschaubilder.
+        .testTarget(name: "PDFToMeAppTests", dependencies: ["PDFToMeApp", "PDFToMeCore", .product(name: "DocKit", package: "doc-kit")]),
         .testTarget(name: "PDFToMeCoreTests", dependencies: ["PDFToMeCore", "QPDFKit", .product(name: "DocKit", package: "doc-kit")]),
     ],
     cxxLanguageStandard: .cxx17

@@ -6,6 +6,16 @@ All notable user-facing changes to PDF to me are documented here. The format fol
 
 ## [Unreleased]
 
+### Added
+
+- Settings (⌘,) with the app language: same as system, German or English. The change takes effect after a restart.
+- Preview of a new window design, off by default. Turn it on in Settings; it applies to documents that you open
+  afterwards.
+
+### Changed
+
+- On a Mac set to a language other than German or English, system dialogs in the app are now in English.
+
 ## [1.3.0] - 2026-12-26
 
 ### Added
