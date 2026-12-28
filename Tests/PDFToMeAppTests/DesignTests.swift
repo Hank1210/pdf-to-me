@@ -463,6 +463,82 @@ final class DesignTests: XCTestCase {
         XCTAssertNil(released)
     }
 
+    // MARK: Startfenster und Statusleiste
+
+    private func startWindow(_ model: StartModel, files: [URL] = []) -> (NSWindow, ToMeRecents) {
+        let recents = ToMeRecents(store: .init(load: { files }))
+        recents.reload()
+        let window = DesignStart.makeWindow(model: model, recents: recents, open: { _ in }, choose: {})
+        window.setFrameAutosaveName("")
+        window.setFrame(CGRect(origin: .zero, size: ToMeTokens.minimumWindow), display: false)
+        return (window, recents)
+    }
+
+    func testStartWindowHasSidebarButNoInspector() throws {
+        // Ausgeblendete Miniaturen im Dokument verstecken hier nicht die Dateien.
+        ToMeShellState(defaults: defaults).showsSidebar = false
+        let (window, _) = startWindow(StartModel())
+        defer { window.close() }
+        spin(0.4)
+        let split = try XCTUnwrap(window.contentViewController as? ToMeSplitViewController)
+        XCTAssertEqual(split.splitViewItems.map(\.behavior), [.sidebar, .default])
+        XCTAssertFalse(split.splitViewItems[0].isCollapsed)
+        XCTAssertEqual(window.toolbar?.items.map(\.itemIdentifier), [.toggleSidebar, .sidebarTrackingSeparator])
+        XCTAssertGreaterThanOrEqual(window.frame.width, ToMeTokens.minimumWindow.width)
+        // Der Menübefehl darf ohne Inspektor nichts anrichten.
+        split.showInspector()
+        split.toggleInspector(nil)
+        XCTAssertEqual(split.splitViewItems.count, 2)
+    }
+
+    func testClearingRecentsEmptiesTheSystemList() {
+        var stored = [URL(fileURLWithPath: "/tmp/a.pdf")]
+        let recents = ToMeRecents(store: .init(load: { stored }, clear: { stored = [] }))
+        recents.reload()
+        XCTAssertEqual(recents.urls.count, 1)
+        recents.clear()
+        XCTAssertTrue(recents.urls.isEmpty)
+        XCTAssertTrue(stored.isEmpty)
+    }
+
+    func testRendersStartWindow() throws {
+        let files = ["Rechnung.pdf", "Mietvertrag mit einem ziemlich langen Namen.pdf", "Anleitung.pdf"]
+            .map { URL(fileURLWithPath: "/tmp/\($0)") }
+        for language in AppLanguage.allCases {
+            Localization.current = language
+            for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                let model = StartModel()
+                if name == "dark" { model.message = StartWindow.onlyPDFs }
+                let (window, _) = startWindow(model, files: files)
+                defer { window.close() }
+                window.appearance = NSAppearance(named: appearance)
+                spin(0.5)
+                try save(picture(of: window), "\(language.rawValue)-start-\(name)")
+            }
+        }
+    }
+
+    /// Im schmalsten Fenster: Fortschritt, Auswahl und die übrigen Angaben.
+    func testRendersStatusBar() throws {
+        let model = DocumentViewModel(working: try WorkingDocument(opening: file, sessionStore: nil))
+        for language in AppLanguage.allCases {
+            Localization.current = language
+            for state in ["progress", "selection"] {
+                model.recognitionProgress = state == "progress" ? (12, 345) : nil
+                model.selectedPages = state == "selection" ? Set(model.pageIDs) : []
+                let window = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                defer { window.close() }
+                let size = CGSize(width: ToMeTokens.minimumCanvasWidth, height: ToMeTokens.statusBarHeight)
+                window.contentView = NSHostingView(rootView: DesignStatus(model: model, zoom: DesignZoom(), showForm: {})
+                    .frame(width: size.width))
+                window.setContentSize(size)
+                spin(0.3)
+                try save(picture(of: window), "\(language.rawValue)-status-\(state)")
+            }
+        }
+    }
+
     // MARK: Hilfen
 
     /// Die Seite selbst bleibt auf den Bildern weiß: PDFKit zeichnet sie nur in sichtbaren Fenstern.

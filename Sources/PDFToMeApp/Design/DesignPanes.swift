@@ -48,18 +48,24 @@ struct DesignStatus: View {
     let showForm: () -> Void
 
     var body: some View {
-        ToMeStatusBar(badge: badge) {
+        ToMeStatusBar(badge: .local) {
             if !model.pageIDs.isEmpty {
                 Text(loc("Seite \(model.currentPageIndex + 1) von \(model.pageIDs.count)",
                          "Page \(model.currentPageIndex + 1) of \(model.pageIDs.count)"))
                     .monospacedDigit()
                     .fixedSize()
             }
-            if let hint {
+            if let progress = model.recognitionProgress {
+                Divider().frame(height: 12)
+                recognition(done: progress.done, total: progress.total)
+            } else if let hint {
                 Divider().frame(height: 12)
                 Text(hint)
                     .truncationMode(.tail)
                     .help(hint)
+            } else if let selection {
+                Divider().frame(height: 12)
+                Text(selection).monospacedDigit()
             } else if let notice = model.formNotice {
                 Divider().frame(height: 12)
                 Button(action: showForm) {
@@ -85,7 +91,38 @@ struct DesignStatus: View {
         return model.annotating ? model.annotationHint : nil
     }
 
-    private var badge: ToMeBadge {
+    /// Mehrere ausgewählte Seiten; eine einzelne ist die aktuelle und steht schon da.
+    private var selection: String? {
+        let count = model.selectedPages.count
+        return count > 1 ? loc("\(count) ausgewählt", "\(count) selected") : nil
+    }
+
+    /// Fortschritt der Texterkennung. „Abbrechen“ ist auch im schmalsten Fenster ganz zu sehen; der Text wird dann kürzer.
+    private func recognition(done: Int, total: Int) -> some View {
+        let text = loc("Text erkennen: \(done) von \(total) Seiten", "Recognizing text: \(done) of \(total) pages")
+        return HStack(spacing: ToMeTokens.spacing) {
+            ProgressView(value: Double(done), total: Double(max(total, 1)))
+                .progressViewStyle(.linear)
+                .controlSize(.small)
+                .frame(width: 60)
+                .accessibilityLabel(text)
+            ViewThatFits(in: .horizontal) {
+                Text(text)
+                Text(loc("\(done) von \(total)", "\(done) of \(total)"))
+            }
+            .monospacedDigit()
+            .help(text)
+            .accessibilityHidden(true)
+            Button { model.commands?.cancelTextRecognition() } label: { Image(systemName: "xmark.circle.fill") }
+                .buttonStyle(.plain)
+                .help(loc("Texterkennung abbrechen", "Cancel Text Recognition"))
+                .accessibilityLabel(loc("Texterkennung abbrechen", "Cancel Text Recognition"))
+        }
+    }
+}
+
+extension ToMeBadge {
+    static var local: ToMeBadge {
         ToMeBadge(title: loc("Lokal", "Local"), symbol: "lock",
                   help: loc("Alles bleibt auf Ihrem Mac. PDF to me baut keine Netzwerkverbindungen auf.",
                             "Everything stays on your Mac. PDF to me does not connect to the internet."))

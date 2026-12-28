@@ -16,7 +16,10 @@ final class StartWindow: NSObject, NSWindowDelegate {
     private static let recentLimit = 5
 
     private let model = StartModel()
+    /// „Zuletzt benutzt“ im neuen Design.
+    private let recents = ToMeRecents(store: .system)
     private var window: NSWindow?
+    private var showsNewDesign = false
     private var closeObserver: NSObjectProtocol?
     /// Beim Beenden schließen sich Fenster; dann soll das Startfenster nicht mehr erscheinen.
     private var isTerminating = false
@@ -42,7 +45,15 @@ final class StartWindow: NSObject, NSWindowDelegate {
     func show() {
         model.message = nil
         model.recent = Array(NSDocumentController.shared.recentDocumentURLs.prefix(Self.recentLimit))
-        let window = self.window ?? makeWindow()
+        recents.reload()
+        let usesNewDesign = AppShell.state.usesNewDesign
+        // Der Schalter in den Einstellungen gilt ab dem nächsten Erscheinen.
+        if usesNewDesign != showsNewDesign {
+            window?.orderOut(nil)
+            window = nil
+            showsNewDesign = usesNewDesign
+        }
+        let window = self.window ?? (usesNewDesign ? makeDesignWindow() : makeWindow())
         self.window = window
         window.makeKeyAndOrderFront(nil)
     }
@@ -55,6 +66,16 @@ final class StartWindow: NSObject, NSWindowDelegate {
     /// Wird aufgerufen, sobald ein Dokumentfenster erscheint.
     func close() {
         window?.orderOut(nil)
+    }
+
+    /// „Einträge löschen“ im Menü ändert dieselbe Liste.
+    func windowDidBecomeKey(_ notification: Notification) { recents.reload() }
+
+    private func makeDesignWindow() -> NSWindow {
+        let window = DesignStart.makeWindow(model: model, recents: recents, open: { [weak self] in self?.open($0) },
+                                            choose: { NSDocumentController.shared.openDocument(nil) })
+        window.delegate = self
+        return window
     }
 
     private func makeWindow() -> NSWindow {
@@ -78,14 +99,17 @@ final class StartWindow: NSObject, NSWindowDelegate {
         return window
     }
 
+    static var onlyPDFs: String {
+        loc("Hier lassen sich nur PDFs öffnen. Bilder fügen Sie in einem geöffneten Dokument mit „Einfügen …“ hinzu.",
+            "Only PDFs can be opened here. Add images to an open document with “Insert…”.")
+    }
+
     /// Öffnet die übergebenen Dateien. Nur PDFs werden angenommen; Bilder werden in einem geöffneten Dokument
     /// eingefügt, nicht als eigenes Dokument geöffnet.
     private func open(_ urls: [URL]) {
         let pdfs = urls.filter(Self.isPDF)
         if pdfs.count < urls.count {
-            model.message = loc(
-                "Hier lassen sich nur PDFs öffnen. Bilder fügen Sie in einem geöffneten Dokument mit „Einfügen …“ hinzu.",
-                "Only PDFs can be opened here. Add images to an open document with “Insert…”.")
+            model.message = Self.onlyPDFs
         }
         for url in pdfs {
             NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { [weak self] document, _, error in

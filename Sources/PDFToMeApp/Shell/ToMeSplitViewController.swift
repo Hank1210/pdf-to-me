@@ -2,12 +2,13 @@ import AppKit
 import SwiftUI
 
 /// Das Fenster-Gerüst für Apps mit AppKit-Fenstern: Seitenleiste, Arbeitsfläche mit Statusleiste, Inspektor.
+/// Der Inspektor kann fehlen; ohne `state` wird nicht gemerkt, was ausgeblendet ist.
 /// Dieselben Bereiche und Maße wie `ToMeWindow` in Apps mit SwiftUI-Fenstern. Die Toolbar gehört dem Fenster.
 final class ToMeSplitViewController: NSSplitViewController {
-    private let state: ToMeShellState
+    private let state: ToMeShellState?
     private var observers: [NSKeyValueObservation] = []
 
-    init(state: ToMeShellState, sidebar: NSViewController, canvas: NSView, status: some View, inspector: some View,
+    init(state: ToMeShellState?, sidebar: NSViewController, canvas: NSView, status: some View, inspector: AnyView?,
          autosaveName: String) {
         self.state = state
         super.init(nibName: nil, bundle: nil)
@@ -15,52 +16,60 @@ final class ToMeSplitViewController: NSSplitViewController {
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
         sidebarItem.minimumThickness = ToMeTokens.sidebarWidth.lowerBound
         sidebarItem.maximumThickness = ToMeTokens.sidebarWidth.upperBound
+        sidebarItem.preferredThicknessFraction = ToMeTokens.idealSidebarWidth / ToMeTokens.defaultWindow.width
         sidebarItem.canCollapse = true
 
         let canvasItem = NSSplitViewItem(viewController: Self.canvasController(canvas, status: status))
         canvasItem.minimumThickness = ToMeTokens.minimumCanvasWidth
 
-        let inspectorController = NSHostingController(rootView: inspector)
-        // Die Größe gibt das Fenster vor, nicht der Inhalt.
-        inspectorController.sizingOptions = []
-        let inspectorItem = NSSplitViewItem(inspectorWithViewController: inspectorController)
-        inspectorItem.minimumThickness = ToMeTokens.inspectorWidth.lowerBound
-        inspectorItem.maximumThickness = ToMeTokens.inspectorWidth.upperBound
-        inspectorItem.canCollapse = true
-
-        [sidebarItem, canvasItem, inspectorItem].forEach(addSplitViewItem)
+        [sidebarItem, canvasItem].forEach(addSplitViewItem)
+        if let inspector {
+            let controller = NSHostingController(rootView: inspector)
+            // Die Größe gibt das Fenster vor, nicht der Inhalt.
+            controller.sizingOptions = []
+            let item = NSSplitViewItem(inspectorWithViewController: controller)
+            item.minimumThickness = ToMeTokens.inspectorWidth.lowerBound
+            item.maximumThickness = ToMeTokens.inspectorWidth.upperBound
+            item.canCollapse = true
+            addSplitViewItem(item)
+        }
         splitView.autosaveName = autosaveName
-        sidebarItem.isCollapsed = !state.showsSidebar
-        inspectorItem.isCollapsed = !state.showsInspector
+        restorePanes()
         // Als Bedingung statt `minSize`: gilt so auch für Fenster, die macOS mit alter Größe wiederherstellt.
         view.widthAnchor.constraint(greaterThanOrEqualToConstant: ToMeTokens.minimumWindow.width).isActive = true
         view.heightAnchor.constraint(greaterThanOrEqualToConstant: ToMeTokens.minimumWindow.height).isActive = true
     }
 
+    private var inspectorItem: NSSplitViewItem? { splitViewItems.first { $0.behavior == .inspector } }
+
+    private func restorePanes() {
+        guard let state else { return }
+        splitViewItems[0].isCollapsed = !state.showsSidebar
+        inspectorItem?.isCollapsed = !state.showsInspector
+    }
+
     override func viewDidLayout() {
         super.viewDidLayout()
-        guard observers.isEmpty else { return }
+        guard let state, observers.isEmpty else { return }
         // Beim ersten Layout stellt macOS die gemerkte Teilung her und blendet dabei alles wieder ein. Deshalb erst jetzt
         // beobachten und die gemerkte Sichtbarkeit noch einmal setzen.
-        let sidebar = splitViewItems[0], inspector = splitViewItems[2]
-        sidebar.isCollapsed = !state.showsSidebar
-        inspector.isCollapsed = !state.showsInspector
-        observers = [
-            sidebar.observe(\.isCollapsed) { [weak self] item, _ in
-                MainActor.assumeIsolated { self?.state.showsSidebar = !item.isCollapsed }
-            },
-            inspector.observe(\.isCollapsed) { [weak self] item, _ in
-                MainActor.assumeIsolated { self?.state.showsInspector = !item.isCollapsed }
-            },
-        ]
+        restorePanes()
+        observers = [splitViewItems[0].observe(\.isCollapsed) { item, _ in
+            MainActor.assumeIsolated { state.showsSidebar = !item.isCollapsed }
+        }]
+        if let inspectorItem {
+            observers.append(inspectorItem.observe(\.isCollapsed) { item, _ in
+                MainActor.assumeIsolated { state.showsInspector = !item.isCollapsed }
+            })
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func showInspector() {
-        guard splitViewItems[2].isCollapsed else { return }
-        splitViewItems[2].animator().isCollapsed = false
+        guard let inspectorItem, inspectorItem.isCollapsed else { return }
+        inspectorItem.animator().isCollapsed = false
     }
 
     private static func canvasController(_ canvas: NSView, status: some View) -> NSViewController {

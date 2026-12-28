@@ -111,7 +111,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
     }
 
     private func configureSplitView() {
-        let sidebar = NSHostingController(rootView: SidebarView(model: model))
+        let sidebar = NSHostingController(rootView: SidebarView(model: model, showsProgress: !usesNewDesign))
         // Die Größe gibt das Fenster vor: Eine leere Liste („Keine Ergebnisse“) zöge es sonst zusammen und hielte es fest.
         sidebar.sizingOptions = []
         if usesNewDesign {
@@ -119,7 +119,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
             splitViewController = ToMeSplitViewController(
                 state: shell, sidebar: sidebar, canvas: content,
                 status: DesignStatus(model: model, zoom: zoom, showForm: { [weak self] in self?.showFormInInspector() }),
-                inspector: DesignInspector(model: model, tasks: tasks, actions: self),
+                inspector: AnyView(DesignInspector(model: model, tasks: tasks, actions: self)),
                 autosaveName: "ToMeDocumentSplitView")
             return
         }

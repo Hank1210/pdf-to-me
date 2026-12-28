@@ -6,6 +6,8 @@ import SwiftUI
 /// Seitenleiste: Miniaturen, Inhaltsverzeichnis oder Suchtreffer.
 struct SidebarView: View {
     @Bindable var model: DocumentViewModel
+    /// Im neuen Design steht der Fortschritt in der Statusleiste.
+    var showsProgress = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -26,7 +28,7 @@ struct SidebarView: View {
             .labelsHidden()
             .padding(8)
 
-            if let progress = model.recognitionProgress {
+            if showsProgress, let progress = model.recognitionProgress {
                 RecognitionBanner(done: progress.done, total: progress.total) {
                     model.commands?.cancelTextRecognition()
                 }
