@@ -70,7 +70,8 @@ private struct StartCanvas: View {
                 open(urls)
                 return true
             } isTargeted: { isTargeted = $0 }
-            .overlay { if isTargeted { Rectangle().strokeBorder(Color.accentColor, lineWidth: 4) } }
+            .overlay { if isTargeted { Rectangle().strokeBorder(Color.accentColor, lineWidth: 4).transition(.opacity) } }
+            .animation(ToMeTokens.fade, value: isTargeted)
     }
 }
 
@@ -84,5 +85,6 @@ private struct StartStatus: View {
                 Text(message).truncationMode(.tail).help(message)
             }
         } trailing: {}
+            .animation(ToMeTokens.fade, value: model.message)
     }
 }

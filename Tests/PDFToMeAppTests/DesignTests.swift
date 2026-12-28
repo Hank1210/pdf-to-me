@@ -154,6 +154,14 @@ final class DesignTests: XCTestCase {
         XCTAssertEqual(tasks.current, .redact)
     }
 
+    /// VoiceOver liest die Zelle vor; an der Ansicht allein bliebe der Schalter ohne Namen.
+    func testTaskSwitchHasANameForVoiceOver() throws {
+        Localization.current = .de
+        try withWindow(newDesign: true) { _, window in
+            XCTAssertEqual(try taskSwitch(window).control.cell?.accessibilityLabel(), "Aufgabe")
+        }
+    }
+
     func testClickingASegmentChangesTheTask() throws {
         try withWindow(newDesign: true) { controller, window in
             let taskSwitch = try self.taskSwitch(window)

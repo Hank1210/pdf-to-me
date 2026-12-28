@@ -24,14 +24,21 @@ struct DesignInspector: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                ForEach(sections, id: \.self) { section in
-                    if section != sections.first { Divider() }
-                    content(of: section)
+        let sections = sections
+        ZStack {
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(sections, id: \.self) { section in
+                        if section != sections.first { Divider() }
+                        content(of: section)
+                    }
                 }
             }
+            // Eine andere Aufgabe ist ein anderer Inhalt: überblenden und wieder oben beginnen.
+            .id(sections)
+            .transition(.opacity)
         }
+        .animation(ToMeTokens.fade, value: sections)
     }
 
     @ViewBuilder private func content(of section: Section) -> some View {

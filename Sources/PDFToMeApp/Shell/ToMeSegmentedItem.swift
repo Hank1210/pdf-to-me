@@ -25,7 +25,8 @@ final class ToMeSegmentedItem: NSToolbarItem {
         control.trackingMode = .selectOne
         control.segmentDistribution = .fit
         control.segmentCount = segments.count
-        control.setAccessibilityLabel(label)
+        // Vorgelesen wird die Zelle, nicht die Ansicht.
+        control.cell?.setAccessibilityLabel(label)
         control.target = self
         control.action = #selector(clicked(_:))
         let menu = NSMenu(title: label)

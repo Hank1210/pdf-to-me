@@ -56,29 +56,9 @@ struct DesignStatus: View {
                     .monospacedDigit()
                     .fixedSize()
             }
-            if let progress = model.recognitionProgress {
+            if let info {
                 Divider().frame(height: 12)
-                recognition(done: progress.done, total: progress.total)
-            } else if let result = saved.result {
-                Divider().frame(height: 12)
-                DesignSavedStatus(saved: saved, result: result)
-            } else if let hint {
-                Divider().frame(height: 12)
-                Text(hint)
-                    .truncationMode(.tail)
-                    .help(hint)
-            } else if let selection {
-                Divider().frame(height: 12)
-                Text(selection).monospacedDigit()
-            } else if let notice = model.formNotice {
-                Divider().frame(height: 12)
-                Button(action: showForm) {
-                    Label(loc("Formular", "Form"), systemImage: "square.and.pencil")
-                }
-                .buttonStyle(.plain)
-                .help(notice)
-                .accessibilityHint(loc("Zeigt den Hinweis zum Formular im Inspektor.",
-                                       "Shows the note about the form in the inspector."))
+                ZStack(alignment: .leading) { content(of: info) }
             }
         } trailing: {
             ToMeZoomControl(
@@ -86,6 +66,42 @@ struct DesignStatus: View {
                 texts: .init(zoom: loc("Zoom", "Zoom"), zoomIn: loc("Vergrößern", "Zoom In"),
                              zoomOut: loc("Verkleinern", "Zoom Out"), fit: loc("An Fenster anpassen", "Zoom to Fit")),
                 zoomIn: zoom.zoomIn, zoomOut: zoom.zoomOut, fit: zoom.fit, use: zoom.use)
+        }
+        .animation(ToMeTokens.fade, value: info)
+    }
+
+    /// Was neben der Seitenzahl steht; das Wichtigste gewinnt.
+    private enum Info { case progress, saved, hint, selection, form }
+
+    private var info: Info? {
+        if model.recognitionProgress != nil { return .progress }
+        if saved.result != nil { return .saved }
+        if hint != nil { return .hint }
+        if selection != nil { return .selection }
+        return model.formNotice == nil ? nil : .form
+    }
+
+    @ViewBuilder private func content(of info: Info) -> some View {
+        switch info {
+        case .progress:
+            if let progress = model.recognitionProgress {
+                recognition(done: progress.done, total: progress.total).transition(.opacity)
+            }
+        case .saved:
+            if let result = saved.result { DesignSavedStatus(saved: saved, result: result).transition(.opacity) }
+        case .hint:
+            Text(hint ?? "").truncationMode(.tail).help(hint ?? "").transition(.opacity)
+        case .selection:
+            Text(selection ?? "").monospacedDigit().transition(.opacity)
+        case .form:
+            Button(action: showForm) {
+                Label(loc("Formular", "Form"), systemImage: "square.and.pencil")
+            }
+            .buttonStyle(.plain)
+            .help(model.formNotice ?? "")
+            .accessibilityHint(loc("Zeigt den Hinweis zum Formular im Inspektor.",
+                                   "Shows the note about the form in the inspector."))
+            .transition(.opacity)
         }
     }
 

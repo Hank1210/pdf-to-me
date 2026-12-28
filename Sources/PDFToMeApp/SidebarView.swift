@@ -11,16 +11,19 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("", selection: $model.sidebarMode) {
+            Picker(loc("Ansicht", "View"), selection: $model.sidebarMode) {
                 Image(systemName: "square.grid.2x2")
                     .help(loc("Miniaturen", "Thumbnails"))
+                    .accessibilityLabel(loc("Miniaturen", "Thumbnails"))
                     .tag(DocumentViewModel.SidebarMode.thumbnails)
                 Image(systemName: "list.bullet.indent")
                     .help(loc("Inhaltsverzeichnis", "Table of Contents"))
+                    .accessibilityLabel(loc("Inhaltsverzeichnis", "Table of Contents"))
                     .tag(DocumentViewModel.SidebarMode.outline)
                 if !model.searchQuery.isEmpty {
                     Image(systemName: "magnifyingglass")
                         .help(loc("Suchtreffer", "Search Results"))
+                    .accessibilityLabel(loc("Suchtreffer", "Search Results"))
                         .tag(DocumentViewModel.SidebarMode.search)
                 }
             }

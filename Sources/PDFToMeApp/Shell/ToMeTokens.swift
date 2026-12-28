@@ -1,4 +1,4 @@
-import CoreGraphics
+import SwiftUI
 
 /// Maße des Fenster-Gerüsts, gleich in allen to-me-Apps. Farben kommen nur vom System.
 enum ToMeTokens {
@@ -11,4 +11,6 @@ enum ToMeTokens {
     static let idealInspectorWidth: CGFloat = 280
     static let statusBarHeight: CGFloat = 26
     static let spacing: CGFloat = 8
+    /// Kurzes Überblenden beim Wechsel des Inhalts. Ohne Bewegung, deshalb auch bei „Bewegung reduzieren“ in Ordnung.
+    static let fade = Animation.easeInOut(duration: 0.2)
 }
