@@ -6,15 +6,21 @@ All notable user-facing changes to PDF to me are documented here. The format fol
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-28
+
+Pre-release with a preview of the new design.
+
 ### Added
 
 - Settings (⌘,) with the app language: same as system, German or English. The change takes effect after a restart.
 - Preview of a new window design, off by default. Turn it on in Settings; it applies to documents that you open
-  afterwards.
+  afterwards. The toolbar switches between Read, Pages, Annotate and Redact, an inspector (⌃⌘I) shows the options of the
+  current task, and a status bar shows pages, zoom, progress and the saved file.
 
 ### Changed
 
 - On a Mac set to a language other than German or English, system dialogs in the app are now in English.
+- VoiceOver reads names for the buttons that switch the sidebar view.
 
 ## [1.3.0] - 2026-12-26
 
@@ -131,7 +137,8 @@ First public version.
 - Community build: ad hoc signed, not notarized, published as a zip file with a SHA-256 checksum.
 - German and English user interface.
 
-[Unreleased]: https://github.com/Hank1210/pdf-to-me/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/Hank1210/pdf-to-me/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/Hank1210/pdf-to-me/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/Hank1210/pdf-to-me/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Hank1210/pdf-to-me/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Hank1210/pdf-to-me/compare/v1.0.0...v1.1.0
