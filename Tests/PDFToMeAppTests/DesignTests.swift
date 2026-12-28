@@ -231,6 +231,14 @@ final class DesignTests: XCTestCase {
         }
     }
 
+    /// Eine weiße Seite unter der durchscheinenden Toolbar macht sie im Dunkelmodus unlesbar.
+    func testPageStaysBelowTheToolbar() throws {
+        try withWindow(newDesign: true) { controller, window in
+            let page = try XCTUnwrap(window.initialFirstResponder as? PDFView)
+            XCTAssertLessThanOrEqual(page.convert(page.bounds, to: nil).maxY, window.contentLayoutRect.maxY + 0.5)
+        }
+    }
+
     func testZoomInTheStatusBarFollowsThePage() throws {
         let view = PDFView(frame: CGRect(x: 0, y: 0, width: 600, height: 600))
         view.document = try XCTUnwrap(PDFDocument(url: file))

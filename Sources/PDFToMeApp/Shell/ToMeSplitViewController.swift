@@ -63,15 +63,22 @@ final class ToMeSplitViewController: NSSplitViewController {
         bar.sizingOptions = []
         // Unten im Fenster gibt es keinen Rand, den die Leiste freihalten müsste.
         bar.safeAreaRegions = []
+        // Grenze zur Toolbar: Hell ginge eine weiße Seite sonst in sie über. Die Linie des Systems erscheint nur, wenn
+        // Inhalt unter die Toolbar scrollt.
+        let line = NSBox()
+        line.boxType = .separator
         let view = NSView()
-        for part in [canvas, bar] {
+        for part in [canvas, bar, line] {
             part.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(part)
             part.leadingAnchor.constraint(equalTo: view.leadingAnchor).isActive = true
             part.trailingAnchor.constraint(equalTo: view.trailingAnchor).isActive = true
         }
         NSLayoutConstraint.activate([
-            canvas.topAnchor.constraint(equalTo: view.topAnchor),
+            // Unter der Toolbar beginnen: Helle Inhalte schienen sonst durch und machten sie im Dunkelmodus unlesbar.
+            line.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            line.heightAnchor.constraint(equalToConstant: 1),
+            canvas.topAnchor.constraint(equalTo: line.bottomAnchor),
             canvas.bottomAnchor.constraint(equalTo: bar.topAnchor),
             bar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             bar.heightAnchor.constraint(equalToConstant: ToMeTokens.statusBarHeight),
