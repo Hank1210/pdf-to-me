@@ -19,13 +19,16 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
     /// Neues Design: anderes Gerüst mit eigenen Kennungen, damit sich die gemerkten Größen nicht überschreiben.
     private let usesNewDesign: Bool
     private let shell: ToMeShellState
-    private var searchItem: NSSearchToolbarItem?
-    private var pageObserver: NSObjectProtocol?
+    /// Aufgabenwahl und Zoomanzeige des neuen Designs.
+    let tasks: DesignTasks
+    private let zoom = DesignZoom()
+    private var observers: [NSObjectProtocol] = []
 
     init(document: PDFToMeDocument, working: WorkingDocument, shell: ToMeShellState) {
         self.shell = shell
         usesNewDesign = shell.usesNewDesign
         model = DocumentViewModel(working: working)
+        tasks = DesignTasks(model: model)
         formFiller = FormFiller(pdfView: pdfView, model: model, document: document)
         signaturePlacer = SignaturePlacer(pdfView: pdfView, model: model)
         let size = usesNewDesign ? ToMeTokens.defaultWindow : NSSize(width: 1000, height: 760)
@@ -45,6 +48,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         // Fenster beider Oberflächen nicht in denselben Tabs mischen.
         if usesNewDesign { window.tabbingIdentifier = "ToMeDocumentWindow" }
         configureToolbar()
+        if usesNewDesign { followModel() }
         window.initialFirstResponder = pdfView
 
         working.onChange = { [weak self] in
@@ -73,7 +77,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
     required init?(coder: NSCoder) { fatalError("not used") }
 
     deinit {
-        if let pageObserver { NotificationCenter.default.removeObserver(pageObserver) }
+        observers.forEach(NotificationCenter.default.removeObserver)
         // Fenster zu: eine laufende Erkennung nicht weiterrechnen lassen.
         recognitionTask?.cancel()
     }
@@ -89,14 +93,21 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         pdfView.input = self
         pdfView.form = formFiller
         pdfView.signing = self
-        pageObserver = NotificationCenter.default.addObserver(
+        observers.append(NotificationCenter.default.addObserver(
             forName: .PDFViewPageChanged, object: pdfView, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let page = self.pdfView.currentPage else { return }
                 self.model.pageDidChange(to: self.model.document.index(for: page))
             }
-        }
+        })
+        guard usesNewDesign else { return }
+        zoom.attach(to: pdfView)
+        observers.append(NotificationCenter.default.addObserver(
+            forName: .PDFViewScaleChanged, object: pdfView, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.zoom.refresh() }
+        })
     }
 
     private func configureSplitView() {
@@ -106,7 +117,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         let content = makeContentStack()
         if usesNewDesign {
             splitViewController = ToMeSplitViewController(
-                state: shell, sidebar: sidebar, canvas: content, status: DesignStatus(model: model),
+                state: shell, sidebar: sidebar, canvas: content, status: DesignStatus(model: model, zoom: zoom),
                 inspector: DesignInspector(model: model, save: { [weak self] in self?.saveCopy(nil) },
                                            saveReduced: { [weak self] in self?.saveReduced(nil) }),
                 autosaveName: "ToMeDocumentSplitView")
@@ -130,7 +141,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
     private func makeContentStack() -> NSView {
         // Über der Seite die Anmerkungsleiste, nur im Anmerkungsmodus sichtbar.
         let bar = NSHostingView(rootView: AnnotationBar(model: model) { [weak self] in
-            self?.toggleAnnotationTools(nil)
+            self?.endAnnotating()
         })
         bar.isHidden = true
         bar.setContentHuggingPriority(.required, for: .vertical)
@@ -185,8 +196,13 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         static let annotate = NSToolbarItem.Identifier("annotate")
         static let sign = NSToolbarItem.Identifier("sign")
         static let save = NSToolbarItem.Identifier("save")
+        /// Nur im neuen Design.
+        static let task = NSToolbarItem.Identifier("task")
     }
 
+    /// Alle Fenster einer Oberfläche teilen sich die Kennung: So gilt eine Anpassung überall und wird gemerkt.
+    /// Deshalb nie selbst Einträge einfügen oder entfernen: macOS gleicht die Fenster ab, und eine zweite
+    /// Seitenleisten-Taste („already contains an item …“) beendet die App.
     private func configureToolbar() {
         let toolbar = NSToolbar(identifier: usesNewDesign ? "ToMeDocumentToolbar" : "DocumentToolbar")
         toolbar.delegate = self
@@ -198,14 +214,25 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, ItemID.rotateLeft, ItemID.rotateRight, ItemID.insert,
+        if usesNewDesign {
+            // So verteilt, dass auch im kleinsten Fenster alles zu sehen ist: Der Platz über dem Inspektor zählt mit.
+            return [.toggleSidebar, .sidebarTrackingSeparator, ItemID.task, .flexibleSpace, ItemID.rotateLeft,
+                    ItemID.rotateRight, ItemID.insert, ItemID.recognize,
+                    .inspectorTrackingSeparator, ItemID.sign, ItemID.twoPages, ItemID.save, ItemID.search, .toggleInspector]
+        }
+        return [.toggleSidebar, .sidebarTrackingSeparator, ItemID.rotateLeft, ItemID.rotateRight, ItemID.insert,
          ItemID.split, ItemID.recognize, ItemID.annotate, ItemID.sign, .flexibleSpace, ItemID.zoomOut, ItemID.zoomIn,
          ItemID.twoPages, .space, ItemID.save, ItemID.search]
-            + (usesNewDesign ? [.inspectorTrackingSeparator, .flexibleSpace, .toggleInspector] : [])
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar) + [.space]
+            + (usesNewDesign ? [ItemID.split, ItemID.zoomOut, ItemID.zoomIn] : [])
+    }
+
+    /// Aufgabenwahl und Hauptaktion lassen sich nicht entfernen.
+    func toolbarImmovableItemIdentifiers(_ toolbar: NSToolbar) -> Set<NSToolbarItem.Identifier> {
+        usesNewDesign ? [ItemID.task, ItemID.save] : []
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
@@ -238,6 +265,16 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
                           #selector(toggleAnnotationTools(_:)))
         case ItemID.sign:
             return button(identifier, loc("Unterschrift", "Signature"), "signature", #selector(addSignature(_:)))
+        case ItemID.task:
+            return taskItem()
+        case ItemID.save where usesNewDesign:
+            let item = ToMeMainActionItem(itemIdentifier: identifier)
+            item.configure(symbol: "square.and.arrow.down", label: loc("Als Kopie speichern", "Save as Copy"),
+                           help: loc("Als neue Datei speichern. Ihr Original bleibt unverändert.",
+                                     "Save as a new file. Your original stays unchanged."),
+                           target: self, action: #selector(saveCopy(_:)))
+            item.isAllowed = { [weak self] in self?.canEditDocument ?? false }
+            return item
         case ItemID.save:
             return button(identifier, loc("Als Kopie speichern", "Save as Copy"), "square.and.arrow.down",
                           #selector(saveCopy(_:)))
@@ -249,7 +286,6 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
             item.searchField.sendsWholeSearchString = true
             item.searchField.target = self
             item.searchField.action = #selector(searchFieldChanged(_:))
-            searchItem = item
             return item
         default:
             return nil
@@ -268,13 +304,21 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         return item
     }
 
+    /// Es gibt Seiten, und es wird gerade keine Unterschrift platziert.
+    private var canEditDocument: Bool { !model.pageIDs.isEmpty && !signaturePlacer.isPlacing }
+
+    /// Aus der Toolbar gelesen statt gemerkt: „Symbolleiste anpassen“ legt weitere Exemplare an.
+    private var searchItem: NSSearchToolbarItem? {
+        window?.toolbar?.items.lazy.compactMap { $0 as? NSSearchToolbarItem }.first
+    }
+
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
         switch item.itemIdentifier {
         case ItemID.zoomIn: return pdfView.canZoomIn
         case ItemID.zoomOut: return pdfView.canZoomOut
         case ItemID.rotateLeft, ItemID.rotateRight: return !model.pageIDs.isEmpty
         case ItemID.split, ItemID.save, ItemID.annotate, ItemID.sign:
-            return !model.pageIDs.isEmpty && !signaturePlacer.isPlacing
+            return canEditDocument
         case ItemID.recognize: return !model.pageIDs.isEmpty && recognitionTask == nil
         default: return true
         }
@@ -282,6 +326,37 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
 
     @objc private func searchFieldChanged(_ sender: NSSearchField) {
         model.search(sender.stringValue)
+    }
+
+    // MARK: Aufgabenwahl (neues Design)
+
+    private func taskItem() -> NSToolbarItem {
+        let item = ToMeSegmentedItem(itemIdentifier: ItemID.task)
+        item.configure(
+            label: loc("Aufgabe", "Task"), segments: DesignTask.allCases.map { .init(title: $0.title, help: $0.help) },
+            current: { [weak self] in self?.tasks.current.rawValue ?? 0 },
+            isAllowed: { [weak self] in self?.canEditDocument ?? false },
+            select: { [weak self] in if let task = DesignTask(rawValue: $0) { self?.select(task) } })
+        return item
+    }
+
+    func select(_ task: DesignTask) {
+        tasks.select(task, setAnnotating: setAnnotating)
+        window?.invalidateCursorRects(for: pdfView)
+    }
+
+    /// Hält Untertitel und Aufgabenwahl auf dem Stand des Modells, auch nach Menübefehlen und Tastenkürzeln.
+    private func followModel() {
+        withObservationTracking {
+            let count = model.pageIDs.count
+            window?.subtitle = count == 1 ? loc("1 Seite", "1 page") : loc("\(count) Seiten", "\(count) pages")
+            // Lesen heißt hier auch beobachten: Jede Änderung daran bringt den Schalter auf den neuen Stand.
+            _ = (tasks.current, model.isPlacingSignature)
+            window?.toolbar?.items.first { $0.itemIdentifier == ItemID.task }?.validate()
+        } onChange: { [weak self] in
+            // Gemeldet wird vor der Änderung; gelesen wird danach.
+            DispatchQueue.main.async { self?.followModel() }
+        }
     }
 
     // MARK: Menüaktionen
@@ -544,7 +619,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         case #selector(toggleTwoPages(_:)):
             menuItem.state = pdfView.displayMode == .twoUpContinuous ? .on : .off
         case #selector(toggleAnnotationTools(_:)):
-            menuItem.state = model.annotating ? .on : .off
+            menuItem.state = (usesNewDesign ? tasks.current == .annotate : model.annotating) ? .on : .off
             return (hasPages || model.annotating) && !signaturePlacer.isPlacing
         case #selector(showThumbnails(_:)):
             menuItem.state = model.sidebarMode == .thumbnails ? .on : .off
@@ -578,7 +653,7 @@ extension DocumentWindowController {
     func addSignature(_ sender: Any?) {
         guard let window, !model.pageIDs.isEmpty, !signaturePlacer.isPlacing else { return }
         formFiller.finishEditing()
-        if model.annotating { toggleAnnotationTools(nil) }
+        if model.annotating { endAnnotating() }
         var sheet: NSViewController?
         let close = { if let sheet { window.contentViewController?.dismiss(sheet) } }
         let view = SignatureSheet(
@@ -637,7 +712,8 @@ extension DocumentWindowController {
 extension DocumentWindowController {
     /// „Bearbeiten → Schwärzen“: die Leiste mit diesem Werkzeug.
     func showRedactTool(_ sender: Any?) {
-        if !model.annotating { toggleAnnotationTools(nil) }
+        if usesNewDesign { return select(.redact) }
+        if !model.annotating { setAnnotating(true) }
         model.annotationTool = .redact
         window?.invalidateCursorRects(for: pdfView)
     }
@@ -755,10 +831,24 @@ extension DocumentWindowController {
 // MARK: - Anmerkungen
 
 extension DocumentWindowController {
-    /// Blendet die Anmerkungsleiste ein oder aus. Aus heißt: Maus und Trackpad verhalten sich wieder normal.
+    /// Schaltet die Anmerkungswerkzeuge um; im neuen Design zwischen „Anmerken“ und „Lesen“.
     func toggleAnnotationTools(_ sender: Any?) {
+        if usesNewDesign {
+            select(tasks.current == .annotate ? .read : .annotate)
+        } else {
+            setAnnotating(!model.annotating)
+        }
+    }
+
+    /// „Fertig“, auch beim Schwärzen.
+    private func endAnnotating() {
+        if usesNewDesign { select(.read) } else { setAnnotating(false) }
+    }
+
+    /// Blendet die Anmerkungsleiste ein oder aus. Aus heißt: Maus und Trackpad verhalten sich wieder normal.
+    private func setAnnotating(_ annotating: Bool) {
         formFiller.finishEditing()
-        model.annotating.toggle()
+        model.annotating = annotating
         if !model.annotating { selectAnnotation(nil) }
         annotationBar?.isHidden = !model.annotating
         pdfView.clearSelection()

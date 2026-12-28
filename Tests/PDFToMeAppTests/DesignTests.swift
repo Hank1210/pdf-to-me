@@ -1,5 +1,6 @@
 import AppKit
 import DocKit
+import PDFKit
 import PDFToMeCore
 import SwiftUI
 import XCTest
@@ -90,8 +91,159 @@ final class DesignTests: XCTestCase {
                 XCTAssertEqual(second.toolbar?.items.count, count - 1)
                 first.toolbar?.insertItem(withItemIdentifier: .toggleInspector, at: count - 1)
                 RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+                // Die Taste, an der eine doppelte Kennung in SwiftUI-Fenstern scheitert, hier auch in Tabs.
+                first.addTabbedWindow(second, ordered: .above)
+                first.toolbar?.removeItem(at: 0)
+                spin(0.2)
+                XCTAssertNotEqual(second.toolbar?.items.first?.itemIdentifier, .toggleSidebar)
+                first.toolbar?.insertItem(withItemIdentifier: .toggleSidebar, at: 0)
+                spin(0.2)
+                XCTAssertEqual(second.toolbar?.items.map(\.itemIdentifier), first.toolbar?.items.map(\.itemIdentifier))
+                XCTAssertEqual(second.toolbar?.items.filter { $0.itemIdentifier == .toggleSidebar }.count, 1)
             }
         }
+    }
+
+    // MARK: Toolbar
+
+    private func taskSwitch(_ window: NSWindow) throws -> ToMeSegmentedItem {
+        try XCTUnwrap(window.toolbar?.items.first { $0.itemIdentifier.rawValue == "task" } as? ToMeSegmentedItem)
+    }
+
+    private func spin(_ seconds: Double = 0.1) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+
+    /// Der Schalter folgt dem Modell, egal ob Menü, Kürzel oder Leiste die Aufgabe ändert.
+    func testTaskSwitchFollowsCommands() throws {
+        try withWindow(newDesign: true) { controller, window in
+            let taskSwitch = try self.taskSwitch(window)
+            @MainActor func shown() -> DesignTask? { spin(); return DesignTask(rawValue: taskSwitch.control.selectedSegment) }
+            XCTAssertEqual(shown(), .read)
+            controller.showRedactTool(nil)
+            XCTAssertEqual(shown(), .redact)
+            XCTAssertEqual(controller.activeTool, .redact)
+            // ⇧⌘A beim Schwärzen führt zum Anmerken, und zwar nie mit dem Schwärzen-Werkzeug.
+            controller.toggleAnnotationTools(nil)
+            XCTAssertEqual(shown(), .annotate)
+            XCTAssertEqual(controller.activeTool, .highlight)
+            controller.toggleAnnotationTools(nil)
+            XCTAssertEqual(shown(), .read)
+            XCTAssertNil(controller.activeTool)
+            controller.select(.pages)
+            XCTAssertEqual(shown(), .pages)
+            XCTAssertNil(controller.activeTool)
+            controller.toggleAnnotationTools(nil)
+            controller.toggleAnnotationTools(nil)
+            XCTAssertEqual(shown(), .read)
+        }
+    }
+
+    func testAnnotateRemembersItsToolAfterRedacting() throws {
+        let model = DocumentViewModel(working: try WorkingDocument(opening: file, sessionStore: nil))
+        let tasks = DesignTasks(model: model)
+        let set: (Bool) -> Void = { model.annotating = $0 }
+        tasks.select(.annotate, setAnnotating: set)
+        model.annotationTool = .ink
+        tasks.select(.redact, setAnnotating: set)
+        XCTAssertEqual(model.annotationTool, .redact)
+        tasks.select(.annotate, setAnnotating: set)
+        XCTAssertEqual(model.annotationTool, .ink)
+        // Die bisherige Leiste kann „Schwärzen“ auch direkt wählen.
+        model.annotationTool = .redact
+        XCTAssertEqual(tasks.current, .redact)
+    }
+
+    func testClickingASegmentChangesTheTask() throws {
+        try withWindow(newDesign: true) { controller, window in
+            let taskSwitch = try self.taskSwitch(window)
+            taskSwitch.control.selectedSegment = DesignTask.annotate.rawValue
+            taskSwitch.control.sendAction(taskSwitch.control.action, to: taskSwitch.control.target)
+            XCTAssertEqual(controller.tasks.current, .annotate)
+            XCTAssertEqual(controller.activeTool, .highlight)
+        }
+    }
+
+    func testOldDesignKeepsRedactToolInTheAnnotationBar() throws {
+        try withWindow(newDesign: false) { controller, window in
+            XCTAssertEqual(window.subtitle, "")
+            controller.showRedactTool(nil)
+            XCTAssertEqual(controller.activeTool, .redact)
+            controller.toggleAnnotationTools(nil)
+            XCTAssertNil(controller.activeTool)
+            controller.toggleAnnotationTools(nil)
+            XCTAssertEqual(controller.activeTool, .redact)
+        }
+    }
+
+    func testTaskAndSaveCannotBeRemovedOrUsedWhilePlacingASignature() throws {
+        try withWindow(newDesign: true) { controller, window in
+            let toolbar = try XCTUnwrap(window.toolbar)
+            XCTAssertEqual(Set(controller.toolbarImmovableItemIdentifiers(toolbar).map(\.rawValue)), ["task", "save"])
+            let taskSwitch = try self.taskSwitch(window)
+            let save = try XCTUnwrap(toolbar.items.first { $0.itemIdentifier.rawValue == "save" })
+            toolbar.validateVisibleItems()
+            XCTAssertTrue(save.isEnabled)
+            XCTAssertTrue(taskSwitch.isEnabled)
+            let artwork = try SignatureArtwork(strokes: [[CGPoint(x: 10, y: 10), CGPoint(x: 190, y: 90)]],
+                                               color: CGColor(gray: 0, alpha: 1), lineWidth: 2)
+            try XCTUnwrap((controller.document as? PDFToMeDocument)?.signaturePlacer).begin(artwork)
+            spin()
+            toolbar.validateVisibleItems()
+            XCTAssertTrue(controller.isPlacingSignature)
+            XCTAssertFalse(save.isEnabled)
+            XCTAssertFalse(taskSwitch.isEnabled)
+            taskSwitch.control.selectedSegment = DesignTask.redact.rawValue
+            taskSwitch.control.sendAction(taskSwitch.control.action, to: taskSwitch.control.target)
+            XCTAssertEqual(controller.tasks.current, .read)
+        }
+    }
+
+    /// Der Knopf für macOS vor 26, der sich hier nur ohne Systemstil prüfen lässt.
+    func testMainActionWithoutSystemStyle() throws {
+        final class Target: NSObject { @objc func run(_ sender: Any?) {} }
+        let target = Target()
+        let item = ToMeMainActionItem(itemIdentifier: .init("main"))
+        item.configure(symbol: "square.and.arrow.down", label: "Save", help: "Save", target: target, action: #selector(Target.run(_:)),
+                       systemStyle: false)
+        let button = try XCTUnwrap(item.view as? NSButton)
+        XCTAssertEqual(button.action, #selector(Target.run(_:)))
+        item.isAllowed = { false }
+        item.validate()
+        XCTAssertFalse(button.isEnabled)
+    }
+
+    /// Alles passt in das kleinste Fenster; nichts rutscht in das Überlaufmenü.
+    func testToolbarFitsTheSmallestWindow() throws {
+        for language in AppLanguage.allCases {
+            Localization.current = language
+            try withWindow(newDesign: true, size: ToMeTokens.minimumWindow) { _, window in
+                window.title = "Ein ziemlich langer Dateiname, wie er im Alltag vorkommt.pdf"
+                let split = try XCTUnwrap(window.contentViewController as? NSSplitViewController)
+                split.splitView.setPosition(ToMeTokens.idealSidebarWidth, ofDividerAt: 0)
+                spin(0.3)
+                let toolbar = try XCTUnwrap(window.toolbar)
+                let hidden = Set(toolbar.items.map(\.itemIdentifier))
+                    .subtracting((toolbar.visibleItems ?? []).map(\.itemIdentifier))
+                    // Trennlinien zählt macOS nie als sichtbar.
+                    .subtracting([.sidebarTrackingSeparator, .inspectorTrackingSeparator])
+                XCTAssertEqual(hidden.map(\.rawValue), [], "\(language)")
+                XCTAssertEqual(window.subtitle, language == .de ? "3 Seiten" : "3 pages")
+            }
+        }
+    }
+
+    func testZoomInTheStatusBarFollowsThePage() throws {
+        let view = PDFView(frame: CGRect(x: 0, y: 0, width: 600, height: 600))
+        view.document = try XCTUnwrap(PDFDocument(url: file))
+        let zoom = DesignZoom()
+        zoom.attach(to: view)
+        zoom.use(1.5)
+        zoom.refresh()
+        XCTAssertEqual(zoom.level, 1.5, accuracy: 0.001)
+        zoom.zoomIn()
+        zoom.refresh()
+        XCTAssertGreaterThan(zoom.level, 1.5)
+        zoom.fit()
+        XCTAssertTrue(view.autoScales)
     }
 
     /// Schreibt das Fenster nach build/design-preview: hell und dunkel, Deutsch und Englisch.

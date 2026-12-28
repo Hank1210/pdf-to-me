@@ -1,4 +1,5 @@
 import DocKit
+import PDFKit
 import SwiftUI
 
 /// Der Zustand des Fenster-Gerüsts, gemeinsam für alle Fenster.
@@ -7,9 +8,42 @@ enum AppShell {
     static let state = ToMeShellState()
 }
 
+/// Zoom der Seite für die Anzeige. Die `PDFView` verwaltet ihn selbst; hier wird er nur gelesen und weitergegeben.
+@MainActor @Observable
+final class DesignZoom {
+    static let steps: [Double] = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4]
+
+    private(set) var level = 1.0
+    private(set) var canZoomIn = true
+    private(set) var canZoomOut = true
+    @ObservationIgnored private weak var view: PDFView?
+
+    func attach(to view: PDFView) {
+        self.view = view
+        refresh()
+    }
+
+    func refresh() {
+        guard let view else { return }
+        level = view.scaleFactor
+        canZoomIn = view.canZoomIn
+        canZoomOut = view.canZoomOut
+    }
+
+    func zoomIn() { view?.zoomIn(nil) }
+    func zoomOut() { view?.zoomOut(nil) }
+    func fit() { view?.autoScales = true }
+
+    func use(_ level: Double) {
+        view?.autoScales = false
+        view?.scaleFactor = level
+    }
+}
+
 /// Statusleiste des neuen Designs.
 struct DesignStatus: View {
     let model: DocumentViewModel
+    let zoom: DesignZoom
 
     var body: some View {
         ToMeStatusBar(badge: badge) {
@@ -18,7 +52,13 @@ struct DesignStatus: View {
                          "Page \(model.currentPageIndex + 1) of \(model.pageIDs.count)"))
                     .monospacedDigit()
             }
-        } trailing: {}
+        } trailing: {
+            ToMeZoomControl(
+                level: zoom.level, steps: DesignZoom.steps, canZoomIn: zoom.canZoomIn, canZoomOut: zoom.canZoomOut,
+                texts: .init(zoom: loc("Zoom", "Zoom"), zoomIn: loc("Vergrößern", "Zoom In"),
+                             zoomOut: loc("Verkleinern", "Zoom Out"), fit: loc("An Fenster anpassen", "Zoom to Fit")),
+                zoomIn: zoom.zoomIn, zoomOut: zoom.zoomOut, fit: zoom.fit, use: zoom.use)
+        }
     }
 
     private var badge: ToMeBadge {
