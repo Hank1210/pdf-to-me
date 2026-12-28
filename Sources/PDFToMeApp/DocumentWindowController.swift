@@ -114,8 +114,8 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         let sidebar = NSHostingController(rootView: SidebarView(model: model))
         // Die Größe gibt das Fenster vor: Eine leere Liste („Keine Ergebnisse“) zöge es sonst zusammen und hielte es fest.
         sidebar.sizingOptions = []
-        let content = makeContentStack()
         if usesNewDesign {
+            let content = makeCanvas()
             splitViewController = ToMeSplitViewController(
                 state: shell, sidebar: sidebar, canvas: content, status: DesignStatus(model: model, zoom: zoom),
                 inspector: DesignInspector(model: model, save: { [weak self] in self?.saveCopy(nil) },
@@ -128,13 +128,23 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         sidebarItem.maximumThickness = 360
         sidebarItem.canCollapse = true
         let controller = NSViewController()
-        controller.view = content
+        controller.view = makeContentStack()
         let contentItem = NSSplitViewItem(viewController: controller)
         contentItem.minimumThickness = 320
 
         splitViewController.addSplitViewItem(sidebarItem)
         splitViewController.addSplitViewItem(contentItem)
         splitViewController.splitView.autosaveName = "DocumentSplitView"
+    }
+
+    /// Neues Design: die Seite mit der schwebenden Leiste. Der Formular-Hinweis zieht erst mit dem Inspektor um.
+    private func makeCanvas() -> NSView {
+        let canvas = ToMeCanvasView(content: stack([makeFormBar(), pdfView]), bar: DesignFloatingBar(
+            model: model, tasks: tasks, done: { [weak self] in self?.endAnnotating() },
+            confirmSignature: { [weak self] in self?.signaturePlacer.confirm() },
+            cancelSignature: { [weak self] in self?.signaturePlacer.end() }))
+        pdfView.coveringView = canvas.bar
+        return canvas
     }
 
     /// Die Seite mit den Leisten darüber.
@@ -146,12 +156,6 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         bar.isHidden = true
         bar.setContentHuggingPriority(.required, for: .vertical)
         annotationBar = bar
-        let formBar = NSHostingView(rootView: FormBar(model: model) { [weak self] in
-            self?.model.hideFormNotice()
-            self?.showForm()
-        })
-        formBar.setContentHuggingPriority(.required, for: .vertical)
-        self.formBar = formBar
         let signatureBar = NSHostingView(rootView: SignatureBar(
             model: model, confirm: { [weak self] in self?.signaturePlacer.confirm() },
             cancel: { [weak self] in self?.signaturePlacer.end() }))
@@ -162,15 +166,27 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
         signatureBar.setContentHuggingPriority(.defaultLow, for: .horizontal)
         signatureBar.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         self.signatureBar = signatureBar
-        let stack = NSStackView(views: [bar, signatureBar, formBar, pdfView])
+        return stack([bar, signatureBar, makeFormBar(), pdfView])
+    }
+
+    private func makeFormBar() -> NSView {
+        let formBar = NSHostingView(rootView: FormBar(model: model) { [weak self] in
+            self?.model.hideFormNotice()
+            self?.showForm()
+        })
+        formBar.setContentHuggingPriority(.required, for: .vertical)
+        self.formBar = formBar
+        return formBar
+    }
+
+    /// Untereinander, jede Ansicht über die ganze Breite.
+    private func stack(_ views: [NSView]) -> NSView {
+        let stack = NSStackView(views: views)
         stack.orientation = .vertical
         stack.spacing = 0
         stack.alignment = .leading
         stack.distribution = .fill
-        bar.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        signatureBar.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        formBar.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        pdfView.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        for view in views { view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         pdfView.setContentHuggingPriority(.defaultLow, for: .vertical)
         return stack
     }
@@ -351,7 +367,8 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSS
             let count = model.pageIDs.count
             window?.subtitle = count == 1 ? loc("1 Seite", "1 page") : loc("\(count) Seiten", "\(count) pages")
             // Lesen heißt hier auch beobachten: Jede Änderung daran bringt den Schalter auf den neuen Stand.
-            _ = (tasks.current, model.isPlacingSignature)
+            let floats = model.isPlacingSignature || [.annotate, .redact].contains(tasks.current)
+            pdfView.bottomSpace = floats ? 60 : 0
             window?.toolbar?.items.first { $0.itemIdentifier == ItemID.task }?.validate()
         } onChange: { [weak self] in
             // Gemeldet wird vor der Änderung; gelesen wird danach.

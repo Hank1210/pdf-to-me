@@ -51,6 +51,13 @@ struct DesignStatus: View {
                 Text(loc("Seite \(model.currentPageIndex + 1) von \(model.pageIDs.count)",
                          "Page \(model.currentPageIndex + 1) of \(model.pageIDs.count)"))
                     .monospacedDigit()
+                    .fixedSize()
+            }
+            if let hint {
+                Divider().frame(height: 12)
+                Text(hint)
+                    .truncationMode(.tail)
+                    .help(hint)
             }
         } trailing: {
             ToMeZoomControl(
@@ -59,6 +66,12 @@ struct DesignStatus: View {
                              zoomOut: loc("Verkleinern", "Zoom Out"), fit: loc("An Fenster anpassen", "Zoom to Fit")),
                 zoomIn: zoom.zoomIn, zoomOut: zoom.zoomOut, fit: zoom.fit, use: zoom.use)
         }
+    }
+
+    /// Was gerade zu tun ist: Werkzeug oder Unterschrift.
+    private var hint: String? {
+        if model.isPlacingSignature { return SignatureBar.hint }
+        return model.annotating ? model.annotationHint : nil
     }
 
     private var badge: ToMeBadge {

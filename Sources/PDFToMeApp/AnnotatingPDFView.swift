@@ -69,6 +69,22 @@ final class AnnotatingPDFView: PDFView {
     weak var form: FormInput?
     weak var signing: SignatureInput?
 
+    /// Liegt über der Seite (schwebende Leiste); dort gilt der normale Zeiger.
+    weak var coveringView: NSView?
+    /// Platz zum Weiterscrollen, damit eine schwebende Leiste das Ende der letzten Seite nicht verdeckt.
+    var bottomSpace: CGFloat = 0 {
+        didSet {
+            guard bottomSpace != oldValue, let scrollView = documentView?.enclosingScrollView else { return }
+            scrollView.automaticallyAdjustsContentInsets = false
+            scrollView.contentInsets.bottom = bottomSpace
+            scrollView.scrollerInsets.bottom = -bottomSpace
+            // Fällt der Platz weg, nicht unter dem Ende stehen bleiben.
+            let clip = scrollView.contentView
+            clip.scroll(to: clip.constrainBoundsRect(clip.bounds).origin)
+            scrollView.reflectScrolledClipView(clip)
+        }
+    }
+
     /// Standardgröße einer Textbox, wenn nur geklickt statt gezogen wurde, in Punkt der Anzeige.
     private static let defaultTextBox = CGSize(width: 200, height: 40)
 
@@ -459,6 +475,15 @@ final class AnnotatingPDFView: PDFView {
     }
 
     // MARK: Zeiger
+
+    override func setCursorFor(_ area: PDFAreaOfInterest) {
+        if let coveringView, let window,
+           coveringView.bounds.contains(coveringView.convert(window.mouseLocationOutsideOfEventStream, from: nil)) {
+            NSCursor.arrow.set()
+        } else {
+            super.setCursorFor(area)
+        }
+    }
 
     override func resetCursorRects() {
         if input?.activeTool?.draws == true {

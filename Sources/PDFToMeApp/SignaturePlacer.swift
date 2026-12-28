@@ -277,6 +277,10 @@ struct SignatureBar: View {
     let confirm: () -> Void
     let cancel: () -> Void
 
+    static var hint: String {
+        loc("Ziehen oder Klicken verschiebt, die Ecken ändern die Größe.", "Drag or click to move, drag a corner to resize.")
+    }
+
     var body: some View {
         // Ohne Inhalt, solange nichts platziert wird: Die Taste Escape gehört dann anderen.
         if model.isPlacingSignature {
@@ -284,8 +288,7 @@ struct SignatureBar: View {
                 Image(systemName: "signature")
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
-                Text(loc("Ziehen oder Klicken verschiebt, die Ecken ändern die Größe.",
-                         "Drag or click to move, drag a corner to resize."))
+                Text(Self.hint)
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)

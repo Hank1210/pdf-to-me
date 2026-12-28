@@ -13,6 +13,8 @@ final class DesignTests: XCTestCase {
     private var defaults: UserDefaults!
     private var before = AppLanguage.en
     private var file: URL!
+    /// Das Dokument des zuletzt geöffneten Fensters.
+    private var working: WorkingDocument?
 
     override func setUp() async throws {
         _ = NSApplication.shared
@@ -183,9 +185,7 @@ final class DesignTests: XCTestCase {
             toolbar.validateVisibleItems()
             XCTAssertTrue(save.isEnabled)
             XCTAssertTrue(taskSwitch.isEnabled)
-            let artwork = try SignatureArtwork(strokes: [[CGPoint(x: 10, y: 10), CGPoint(x: 190, y: 90)]],
-                                               color: CGColor(gray: 0, alpha: 1), lineWidth: 2)
-            try XCTUnwrap((controller.document as? PDFToMeDocument)?.signaturePlacer).begin(artwork)
+            try beginSignature(controller)
             spin()
             toolbar.validateVisibleItems()
             XCTAssertTrue(controller.isPlacingSignature)
@@ -228,6 +228,96 @@ final class DesignTests: XCTestCase {
                 XCTAssertEqual(hidden.map(\.rawValue), [], "\(language)")
                 XCTAssertEqual(window.subtitle, language == .de ? "3 Seiten" : "3 pages")
             }
+        }
+    }
+
+    // MARK: Schwebende Leiste
+
+    private func canvas(_ window: NSWindow) throws -> ToMeCanvasView {
+        func find(_ view: NSView) -> ToMeCanvasView? {
+            (view as? ToMeCanvasView) ?? view.subviews.lazy.compactMap(find).first
+        }
+        return try XCTUnwrap(find(XCTUnwrap(window.contentView)))
+    }
+
+    private func pressEscape(_ window: NSWindow) throws -> Bool {
+        let event = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        return window.performKeyEquivalent(with: event)
+    }
+
+    private func beginSignature(_ controller: DocumentWindowController) throws {
+        let artwork = try SignatureArtwork(strokes: [[CGPoint(x: 10, y: 10), CGPoint(x: 190, y: 90)]],
+                                           color: CGColor(gray: 0, alpha: 1), lineWidth: 2)
+        try XCTUnwrap((controller.document as? PDFToMeDocument)?.signaturePlacer).begin(artwork)
+    }
+
+    func testFloatingBarBelongsToTheTaskAndEscapeEndsIt() throws {
+        try withWindow(newDesign: true) { controller, window in
+            let bar = try canvas(window).bar
+            @MainActor func height() -> CGFloat { spin(0.3); window.layoutIfNeeded(); return bar.frame.height }
+            XCTAssertEqual(height(), 0)
+            controller.select(.pages)
+            XCTAssertEqual(height(), 0)
+            for task in [DesignTask.annotate, .redact] {
+                controller.select(task)
+                XCTAssertGreaterThan(height(), 20)
+                XCTAssertTrue(try pressEscape(window))
+                XCTAssertEqual(controller.tasks.current, .read)
+                XCTAssertEqual(height(), 0)
+            }
+            try beginSignature(controller)
+            XCTAssertGreaterThan(height(), 20)
+            XCTAssertTrue(try pressEscape(window))
+            XCTAssertFalse(controller.isPlacingSignature)
+            XCTAssertEqual(height(), 0)
+        }
+    }
+
+    /// Auch wenn Seitenleiste und Inspektor so breit wie möglich sind, bleibt die Leiste ganz zu sehen.
+    func testFloatingBarFitsTheNarrowestCanvas() throws {
+        try withWindow(newDesign: true, size: ToMeTokens.minimumWindow) { controller, window in
+            let split = try XCTUnwrap(window.contentViewController as? NSSplitViewController)
+            split.splitView.setPosition(ToMeTokens.sidebarWidth.upperBound, ofDividerAt: 0)
+            split.splitView.setPosition(0, ofDividerAt: 1)
+            controller.select(.annotate)
+            spin(0.4)
+            window.layoutIfNeeded()
+            let canvas = try canvas(window)
+            XCTAssertLessThan(canvas.frame.width, 520)
+            XCTAssertGreaterThanOrEqual(canvas.bar.frame.minX, 0)
+            XCTAssertLessThanOrEqual(canvas.bar.frame.maxX, canvas.bounds.maxX)
+            XCTAssertGreaterThan(canvas.bar.frame.width, 300)
+        }
+    }
+
+    /// Ganz nach unten gescrollt liegt das Ende der letzten Seite über der Leiste, auch nach einer Änderung.
+    func testFloatingBarDoesNotCoverTheEndOfTheLastPage() throws {
+        try withWindow(newDesign: true) { controller, window in
+            let canvas = try canvas(window)
+            let pdf = try XCTUnwrap(window.initialFirstResponder as? PDFView)
+            @MainActor func endOfLastPage() throws -> CGFloat {
+                let page = try XCTUnwrap(pdf.document?.page(at: 2))
+                let clip = try XCTUnwrap(pdf.documentView?.enclosingScrollView?.contentView)
+                var far = clip.bounds
+                far.origin.y = clip.documentView?.isFlipped == true ? 100_000 : -100_000
+                clip.scroll(to: clip.constrainBoundsRect(far).origin)
+                pdf.layoutDocumentView()
+                return canvas.convert(pdf.convert(pdf.convert(page.bounds(for: .cropBox), from: page), to: nil), from: nil).minY
+            }
+            controller.select(.annotate)
+            spin(0.4)
+            window.layoutIfNeeded()
+            XCTAssertGreaterThanOrEqual(try endOfLastPage(), canvas.bar.frame.maxY - 1)
+            let working = try XCTUnwrap(working)
+            let first = try XCTUnwrap(working.plan.pages.first?.id)
+            try working.change { try $0.rotate([first], by: .half) }
+            spin(0.3)
+            XCTAssertGreaterThanOrEqual(try endOfLastPage(), canvas.bar.frame.maxY - 1)
+            controller.select(.read)
+            spin(0.3)
+            XCTAssertLessThan(try endOfLastPage(), 20)
         }
     }
 
@@ -309,6 +399,7 @@ final class DesignTests: XCTestCase {
         let shell = ToMeShellState(defaults: defaults)
         shell.usesNewDesign = newDesign
         let working = try WorkingDocument(opening: file, sessionStore: nil)
+        self.working = working
         let document = PDFToMeDocument()
         document.displayName = "Beispiel.pdf"
         let controller = DocumentWindowController(document: document, working: working, shell: shell)
