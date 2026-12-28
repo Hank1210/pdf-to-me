@@ -13,8 +13,7 @@ files smaller. Redact what others should not see.
 The app needs no account, no cloud storage and no subscription. Your documents stay on your Mac, and your original
 files are never changed.
 
-> **Status:** version 1.3.0 is available on [GitHub Releases](https://github.com/Hank1210/pdf-to-me/releases). Version
-> 1.4.1 is available there as a pre-release with a preview of a new window design.
+> **Status:** version 1.5.0 is available on [GitHub Releases](https://github.com/Hank1210/pdf-to-me/releases).
 
 PDF to me is the sister app of [Paper to me](https://github.com/Hank1210/paper-to-me) and
 [Pic to me](https://github.com/Hank1210/pic-to-me).
