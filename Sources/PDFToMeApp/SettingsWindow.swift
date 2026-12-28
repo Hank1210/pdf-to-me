@@ -63,7 +63,7 @@ private struct GeneralSettings: View {
                          "The language changes after you restart the app."))
             }
             Section {
-                Toggle(loc("Neues Design (Vorschau)", "New design (preview)"), isOn: $shell.usesNewDesign)
+                Toggle(loc("Neues Design", "New design"), isOn: $shell.usesNewDesign)
             } footer: {
                 hint(loc("Gilt für Dokumente, die Sie danach öffnen.", "Applies to documents that you open afterwards."))
             }

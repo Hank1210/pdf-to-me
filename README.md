@@ -24,7 +24,7 @@ PDF to me is the sister app of [Paper to me](https://github.com/Hank1210/paper-t
 ### Read
 
 - **Start window.** When no document is open, the app shows a start window. Drop a PDF on it, open a file or
-  pick one of the five most recently used.
+  pick a recently used one from the sidebar.
 
 - **Continuous scrolling** with zoom and an optional two-page view.
 
@@ -68,7 +68,7 @@ PDF to me is the sister app of [Paper to me](https://github.com/Hank1210/paper-t
 ### Annotate
 
 - **Highlight and comment.** Highlight, underline or strike out text, and add notes, text boxes, freehand drawings,
-  rectangles and ellipses. Open the tools with the toolbar button or View › Annotation Tools. Other PDF apps show your
+  rectangles and ellipses. Choose Annotate in the toolbar or View › Annotation Tools to open the tools. Other PDF apps show your
   annotations too, and you can still edit them after you open the saved file again.
 
 - **Comments from other apps.** Click a comment to read it. You can delete annotations from other apps together with
@@ -87,7 +87,7 @@ PDF to me is the sister app of [Paper to me](https://github.com/Hank1210/paper-t
 
 ### Redact
 
-- **Redact text and areas.** Edit › Redact, or the last tool in the annotation bar, blacks out selected text or a
+- **Redact text and areas.** Redact in the toolbar, or Edit › Redact, blacks out selected text or a
   rectangle that you draw. Until you save, you can undo it or click a black area to remove it.
 
 - **Redact All Matches.** Search for a word or name and redact every match at once, by default including the rest of the
@@ -119,12 +119,12 @@ PDF to me is the sister app of [Paper to me](https://github.com/Hank1210/paper-t
 
 German and English user interface. From version 1.4.0 on, you can choose the language in Settings (⌘,).
 
-### New design (preview)
+### New design
 
-Version 1.4 contains a preview of a new window design. It is off by default. Turn on "New design (preview)" in Settings;
-it applies to documents that you open afterwards. The toolbar then switches between Read, Pages, Annotate and Redact, an
-inspector on the right shows the options of the current task, and a status bar shows pages, zoom and progress. Feedback is
-welcome as a [GitHub issue](https://github.com/Hank1210/pdf-to-me/issues).
+From version 1.5.0 on, the app uses a new window design. The toolbar switches between Read, Pages, Annotate and Redact, an
+inspector on the right shows the options of the current task, and a status bar shows pages, zoom and progress. To go back
+to the previous design for now, turn off "New design" in Settings; it applies to documents that you open afterwards.
+Feedback is welcome as a [GitHub issue](https://github.com/Hank1210/pdf-to-me/issues).
 
 ## Roadmap
 

@@ -31,17 +31,24 @@ final class DesignTests: XCTestCase {
         try? FileManager.default.removeItem(at: file)
     }
 
-    func testNewDesignIsOffByDefault() {
+    func testNewDesignIsOnByDefault() {
         let shell = ToMeShellState(defaults: defaults)
-        XCTAssertFalse(shell.usesNewDesign)
+        XCTAssertTrue(shell.usesNewDesign)
         XCTAssertTrue(shell.showsSidebar)
         XCTAssertTrue(shell.showsInspector)
     }
 
-    func testLaunchArgumentTurnsNewDesignOn() {
+    func testLaunchArgumentSwitchesDesign() {
         // Startparameter kommen als Text an.
         defaults.set("YES", forKey: "toMeNewDesign")
         XCTAssertTrue(ToMeShellState(defaults: defaults).usesNewDesign)
+        defaults.set("NO", forKey: "toMeNewDesign")
+        XCTAssertFalse(ToMeShellState(defaults: defaults).usesNewDesign)
+    }
+
+    func testRemembersTheOldDesign() {
+        ToMeShellState(defaults: defaults).usesNewDesign = false
+        XCTAssertFalse(ToMeShellState(defaults: defaults).usesNewDesign)
     }
 
     func testOldDesignKeepsItsWindow() throws {

@@ -6,6 +6,11 @@ All notable user-facing changes to PDF to me are documented here. The format fol
 
 ## [Unreleased]
 
+### Changed
+
+- The new window design is now on by default. To go back to the previous design, turn off "New design" in Settings (⌘,);
+  it applies to documents that you open afterwards.
+
 ## [1.4.1] - 2026-12-28
 
 Pre-release with changes to the preview of the new design.
