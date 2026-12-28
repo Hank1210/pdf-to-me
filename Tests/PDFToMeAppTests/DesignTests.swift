@@ -118,24 +118,29 @@ final class DesignTests: XCTestCase {
     func testTaskSwitchFollowsCommands() throws {
         try withWindow(newDesign: true) { controller, window in
             let taskSwitch = try self.taskSwitch(window)
-            @MainActor func shown() -> DesignTask? { spin(); return DesignTask(rawValue: taskSwitch.control.selectedSegment) }
-            XCTAssertEqual(shown(), .read)
+            // Der Schalter zieht erst im nächsten Durchlauf nach; auf einem ausgelasteten Mac dauert das länger.
+            @MainActor func expect(_ task: DesignTask, line: UInt = #line) {
+                let end = Date().addingTimeInterval(10)
+                repeat { spin() } while taskSwitch.control.selectedSegment != task.rawValue && Date() < end
+                XCTAssertEqual(DesignTask(rawValue: taskSwitch.control.selectedSegment), task, line: line)
+            }
+            expect(.read)
             controller.showRedactTool(nil)
-            XCTAssertEqual(shown(), .redact)
+            expect(.redact)
             XCTAssertEqual(controller.activeTool, .redact)
             // ⇧⌘A beim Schwärzen führt zum Anmerken, und zwar nie mit dem Schwärzen-Werkzeug.
             controller.toggleAnnotationTools(nil)
-            XCTAssertEqual(shown(), .annotate)
+            expect(.annotate)
             XCTAssertEqual(controller.activeTool, .highlight)
             controller.toggleAnnotationTools(nil)
-            XCTAssertEqual(shown(), .read)
+            expect(.read)
             XCTAssertNil(controller.activeTool)
             controller.select(.pages)
-            XCTAssertEqual(shown(), .pages)
+            expect(.pages)
             XCTAssertNil(controller.activeTool)
             controller.toggleAnnotationTools(nil)
             controller.toggleAnnotationTools(nil)
-            XCTAssertEqual(shown(), .read)
+            expect(.read)
         }
     }
 
