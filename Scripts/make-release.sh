@@ -19,6 +19,11 @@ VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/
 ARCHS="$(lipo -archs "$APP/Contents/MacOS/PDFToMeApp")"
 [[ "$ARCHS" == *arm64* && "$ARCHS" == *x86_64* ]] || { echo "Abbruch: kein Universal-Build ($ARCHS)." >&2; exit 1; }
 codesign --verify --strict "$APP"
+# Keine Pfade aus dem Benutzerordner veröffentlichen.
+if LC_ALL=C grep -r -a -q -F "$HOME" "$APP"; then
+    echo "Abbruch: Die App enthält Pfade aus $HOME." >&2
+    exit 1
+fi
 
 ZIP="PDF-to-me-$VERSION-Community-macOS.zip"
 rm -f "build/$ZIP" "build/$ZIP.sha256"

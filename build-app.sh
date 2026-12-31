@@ -20,6 +20,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # Leere Sprachordner: macOS zeigt Menüs und Dialoge dann in der in der App gewählten Sprache (nach Neustart).
 mkdir -p "$APP/Contents/Resources/de.lproj" "$APP/Contents/Resources/en.lproj"
 cp "$(swift build -c release "${ARCHS[@]}" --show-bin-path)/PDFToMeApp" "$APP/Contents/MacOS/PDFToMeApp"
+# Debug-Informationen entfernen: Sie enthalten die Pfade dieses Rechners und damit den Benutzernamen.
+strip -S "$APP/Contents/MacOS/PDFToMeApp"
 cp Support/PDFToMe-Info.plist "$APP/Contents/Info.plist"
 # App-Symbol: wird aus Scripts/make-icon.swift gezeichnet, nicht als Binärdatei im Repo abgelegt.
 ICONSET="build.noindex/AppIcon.iconset"
