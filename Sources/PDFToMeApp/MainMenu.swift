@@ -1,6 +1,7 @@
 import AppKit
 import DocKit
 import PDFToMeCore
+import ToMeKit
 
 /// Aktionen der Dokumentfenster. Menüeinträge schicken sie an die Responder-Kette (Ziel `nil`);
 /// `DocumentWindowController` setzt sie um.
@@ -40,6 +41,8 @@ enum MainMenu {
         main.addItem(submenu(viewMenu()))
         main.addItem(submenu(pagesMenu()))
         main.addItem(submenu(goMenu()))
+        main.addItem(submenu(ToMeFamilyNSMenu(title: loc("to-me-Familie", "to-me Family"), family: ToMeFamily(),
+                                              learnMore: loc("Mehr erfahren", "Learn More"))))
         let window = windowMenu()
         main.addItem(submenu(window))
         NSApp.windowsMenu = window

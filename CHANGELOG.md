@@ -6,6 +6,11 @@ All notable user-facing changes to PDF to me are documented here. The format fol
 
 ## [Unreleased]
 
+### Added
+
+- New menu "to-me Family": opens the other to-me apps on your Mac, also the ones inside Utility to me. If an app is
+  missing, "Learn More" opens its page on GitHub in your browser.
+
 ## [1.5.2] - 2027-01-01
 
 ### Changed

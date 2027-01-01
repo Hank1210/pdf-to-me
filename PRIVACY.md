@@ -8,6 +8,9 @@ operated by the developers.
 The app does not connect to the internet. It does not check for updates, does not send crash reports and does not
 load anything from the web. Links in a PDF are opened by your default browser only when you click them.
 
+The "to-me Family" menu looks for the other to-me apps only on your Mac. If one is missing, "Learn More" opens its page on
+GitHub in your default browser, and only when you click it.
+
 ## Your documents
 
 - **The original is never changed.** Saving always creates a new file next to the original or in the folder you

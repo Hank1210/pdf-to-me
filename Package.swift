@@ -19,7 +19,7 @@ let package = Package(
         .package(url: "https://github.com/Hank1210/doc-kit.git", from: "1.0.0"),
         // Gemeinsames Fenster-Gerüst der to-me-Apps.
         // Lokal mitentwickeln: swift package edit to-me-kit --path ../to-me-kit
-        .package(url: "https://github.com/Hank1210/to-me-kit.git", from: "1.0.1"),
+        .package(url: "https://github.com/Hank1210/to-me-kit.git", from: "1.1.0"),
     ],
     targets: [
         // C-Schnittstelle zu qpdf (C++), statisch gelinkt.
