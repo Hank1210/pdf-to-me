@@ -11,11 +11,11 @@ Requirements: a Mac with macOS 14 or later, with Apple silicon or Intel.
 
 1. From the same [GitHub release](https://github.com/Hank1210/pdf-to-me/releases), download the zip file
    `PDF-to-me-<version>-Community-macOS.zip` and the `.sha256` file with the same name.
-2. Open Terminal, go to the download folder and check the archive, for example for 1.5.2:
+2. Open Terminal, go to the download folder and check the archive, for example for 1.6.0:
 
    ```sh
    cd ~/Downloads
-   shasum -a 256 -c PDF-to-me-1.5.2-Community-macOS.zip.sha256
+   shasum -a 256 -c PDF-to-me-1.6.0-Community-macOS.zip.sha256
    ```
 
 3. Terminal must report `OK`. Do not install the app if the check fails.

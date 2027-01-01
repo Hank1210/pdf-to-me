@@ -6,6 +6,8 @@ All notable user-facing changes to PDF to me are documented here. The format fol
 
 ## [Unreleased]
 
+## [1.6.0] - 2027-01-01
+
 ### Added
 
 - New menu "to-me Family": opens the other to-me apps on your Mac, also the ones inside Utility to me. If an app is
@@ -171,7 +173,8 @@ First public version.
 - Community build: ad hoc signed, not notarized, published as a zip file with a SHA-256 checksum.
 - German and English user interface.
 
-[Unreleased]: https://github.com/Hank1210/pdf-to-me/compare/v1.5.2...HEAD
+[Unreleased]: https://github.com/Hank1210/pdf-to-me/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/Hank1210/pdf-to-me/compare/v1.5.2...v1.6.0
 [1.5.2]: https://github.com/Hank1210/pdf-to-me/compare/v1.5.1...v1.5.2
 [1.5.1]: https://github.com/Hank1210/pdf-to-me/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/Hank1210/pdf-to-me/compare/v1.4.1...v1.5.0
