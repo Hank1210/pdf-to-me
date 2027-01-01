@@ -225,10 +225,11 @@ Details are in [PRIVACY.md](PRIVACY.md).
 ## Building from source
 
 The project is a Swift package without an Xcode project. It uses Swift, SwiftUI and AppKit. The only third-party
-components are qpdf and libjpeg-turbo (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). Code shared with Scan to
-me lives in [DocKit](https://github.com/Hank1210/doc-kit), a separate Swift package under the MIT license that the
-Swift Package Manager downloads during the first build.
-`Scripts/fetch-qpdf.sh` downloads their source code once, checks it against pinned SHA-256 checksums and builds
+components are qpdf and libjpeg-turbo (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). Code shared with the
+other to-me apps lives in two separate Swift packages under the MIT license: [DocKit](https://github.com/Hank1210/doc-kit)
+(text recognition, also used by Paper to me) and [ToMeKit](https://github.com/Hank1210/to-me-kit) (window framework). The
+Swift Package Manager downloads them during the first build.
+`Scripts/fetch-qpdf.sh` downloads the source code of qpdf and libjpeg-turbo once, checks it against pinned SHA-256 checksums and builds
 static libraries into `Vendor/`, which is not part of the repository. This first build needs an internet connection
 and [CMake](https://cmake.org) (`brew install cmake`).
 

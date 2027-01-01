@@ -6,6 +6,11 @@ All notable user-facing changes to PDF to me are documented here. The format fol
 
 ## [Unreleased]
 
+### Changed
+
+- The window framework now comes from [ToMeKit](https://github.com/Hank1210/to-me-kit), the package shared by the to-me
+  apps. Nothing looks or works differently.
+
 ## [1.5.1] - 2026-12-31
 
 ### Fixed

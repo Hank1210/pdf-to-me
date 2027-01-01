@@ -2,6 +2,7 @@ import AppKit
 import DocKit
 import PDFToMeCore
 import SwiftUI
+import ToMeKit
 
 /// Das Startfenster im neuen Design: „Zuletzt benutzt“ als Seitenleiste, in der Mitte der leere Zustand.
 /// Ohne Inspektor, denn ohne Dokument gibt es nichts einzustellen.

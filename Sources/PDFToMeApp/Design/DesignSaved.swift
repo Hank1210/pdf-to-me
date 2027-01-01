@@ -1,6 +1,7 @@
 import AppKit
 import DocKit
 import SwiftUI
+import ToMeKit
 
 /// Was zuletzt gespeichert wurde, für die Meldung in der Statusleiste. Sie verschwindet nach einigen Sekunden.
 @MainActor @Observable

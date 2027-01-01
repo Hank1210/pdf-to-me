@@ -1,5 +1,6 @@
 import DocKit
 import SwiftUI
+import ToMeKit
 
 /// Inhalt der schwebenden Leiste: je nach Aufgabe Werkzeuge und Farben, beim Platzieren einer Unterschrift deren Knöpfe.
 /// Sonst leer; die Taste Escape gehört dann anderen.

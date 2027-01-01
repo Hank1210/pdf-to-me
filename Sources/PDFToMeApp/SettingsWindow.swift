@@ -2,6 +2,7 @@ import AppKit
 import DocKit
 import PDFToMeCore
 import SwiftUI
+import ToMeKit
 
 /// Das Einstellungsfenster (⌘,) mit Reitern in der Werkzeugleiste, wie in macOS üblich.
 @MainActor

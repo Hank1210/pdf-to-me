@@ -1,5 +1,6 @@
 import DocKit
 import SwiftUI
+import ToMeKit
 
 /// Inspektor des neuen Designs: oben, was zur Aufgabe gehört, darunter immer das Speichern.
 /// Alle Knöpfe rufen vorhandene Befehle auf.

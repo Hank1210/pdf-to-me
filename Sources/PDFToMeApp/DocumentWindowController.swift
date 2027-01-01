@@ -3,6 +3,7 @@ import DocKit
 import PDFKit
 import PDFToMeCore
 import SwiftUI
+import ToMeKit
 
 /// Das Dokumentfenster: Seitenleiste (SwiftUI) und `PDFView`, dazu Werkzeugleiste und Menüaktionen.
 final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSSearchFieldDelegate,

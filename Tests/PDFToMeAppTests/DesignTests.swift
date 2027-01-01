@@ -3,6 +3,7 @@ import DocKit
 import PDFKit
 @testable import PDFToMeCore
 import SwiftUI
+import ToMeKit
 import XCTest
 @testable import PDFToMeApp
 
